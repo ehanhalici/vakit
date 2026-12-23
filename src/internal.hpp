@@ -30,6 +30,9 @@ void to_cirs(const Direction& direction, const iauASTROM& astrom, double* ra, do
 
 Direction sun_direction(Jd tt, const iauASTROM& astrom);
 
+// Yer merkezinden görünen doğrultunun yeryüzünde tam tepede olduğu nokta.
+Location overhead_point(const Direction& direction, const iauASTROM& astrom, Jd utc);
+
 // Yüzeydeki gözlemci için astrom; kırılma uygulanmaz.
 iauASTROM observer(Jd utc, const Location& location, const EarthOrientation& earth);
 

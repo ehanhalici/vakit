@@ -154,6 +154,14 @@ void test_date_line() {
     }
 }
 
+// Tepe noktasında güneş başucundadır.
+void test_overhead() {
+    for (double time = unix_time({2024, 1, 1}); time < unix_time({2027, 1, 1}); time += 9.37 * 86400) {
+        double altitude = sun_position(time, subsolar_point(time)).altitude;
+        check(altitude > 89.99, "%.0f: tepe noktasında güneş %.4f derece", time, altitude);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -163,5 +171,6 @@ int main() {
     test_regressions();
     test_polar();
     test_date_line();
+    test_overhead();
     return report("test_sun");
 }

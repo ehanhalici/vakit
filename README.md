@@ -1,14 +1,32 @@
 # Vakit
 
-Sun and Moon positions, rise and set times, Moon phases, and the Diyanet (Turkey) prayer times and Hijri calendar for any place on Earth. The calculation is a small C++17 library built on the official IAU SOFA routines and JPL data. It does not depend on the graphical interface, a Dear ImGui window that shows the results.
+Sun and Moon positions, rise and set times, Moon phases, and the Diyanet (Turkey) prayer times and Hijri calendar for any place on Earth. The calculation is a small C++17 library built on the official IAU SOFA routines and JPL data. It does not depend on the graphical interface, a Dear ImGui window with a world map that shows the results.
 
 ## Features
 
 * **Sun position:** altitude, azimuth and hour angle for an observer on the ground, including light time, aberration, precession, nutation, parallax and optional refraction.
 * **Sun events:** sunrise, sunset and solar noon for a local date, using the standard -50' horizon. Polar day and polar night are reported as such instead of returning a made-up time.
 * **Moon:** topocentric position, rise, transit and set, phase, illumination, age, and the times of new moon, quarters and full moon.
-* **Prayer times, in two layers:** the moments when each sign really occurs in the sky (`solar_prayer_times`), and the calendar Diyanet derives from them (`PrayerCalendar`), including the estimation (takdir) rule for high latitudes. The interface shows the difference.
-* **Hijri calendar:** the date by the current Diyanet rule, with the conjunction and the first possible sighting of the crescent for each month.
+* **Prayer times, in two layers:** the moments when each sign really occurs in the sky (`solar_prayer_times`), and the calendar Diyanet derives from them (`PrayerCalendar`), including the estimation (takdir) rule for high latitudes. Hover over a prayer in the interface to see the difference.
+* **Hijri calendar:** the date by the current Diyanet rule, with the conjunction and the first possible sighting of the crescent for each month. `religious_date` moves to the next day at Diyanet's akşam rather than at midnight.
+* **Places:** 237,887 cities, towns and districts with Turkish names, time zone and elevation, including every district of Turkey. Search by name or look up the nearest place, country and elevation of any point.
+
+## Interface
+
+* **Sky:** a world map with the Sun, the Moon in its current phase, their paths over the next 24 hours, and day, twilight and night. The top shows only the Hijri and the Gregorian date.
+* **Place selection** (`Yer seç`): zoom, drag and click anywhere, or search for a city or district.
+* The strip at the bottom shows the selected place with its UTC offset and elevation, and its prayer times. Drag the day bar to change the time; click the date for a calendar. Hover over the Sun, the Moon, the Hijri date or a prayer for details.
+
+The last selected place is kept in `vakit.conf` and restored at the next start:
+
+| System | Folder |
+|---|---|
+| Linux | `$XDG_CONFIG_HOME/vakit`, by default `~/.config/vakit` |
+| macOS | `~/Library/Application Support/vakit` |
+| Windows | `%APPDATA%\vakit` |
+| Android | given by the app (its internal data path) |
+
+Only the Linux interface exists today; the other rules are in [src/settings.cpp](src/settings.cpp) for later ones.
 
 ## Library
 
@@ -30,9 +48,10 @@ SolarPrayerTimes sky = solar_prayer_times(date, istanbul, "TR", utc_offset);  //
 MoonPosition moon = moon_position(sun.sunset.time, istanbul);
 MoonPhase phase = moon_phase(sun.sunset.time);
 HijriDate hijri = hijri_date(date);
+HijriDate tonight = hijri_date(religious_date(sun.sunset.time + 3600, utc_offset, calendar));
 ```
 
-All times are Unix seconds (UTC). `make lib` produces `build/libvakit.a`; add `src/` to the include path. See [src/sun.hpp](src/sun.hpp), [src/moon.hpp](src/moon.hpp), [src/prayer.hpp](src/prayer.hpp) and [src/hijri.hpp](src/hijri.hpp).
+All times are Unix seconds (UTC). `make lib` produces `build/libvakit.a`; add `src/` to the include path. See [src/sun.hpp](src/sun.hpp), [src/moon.hpp](src/moon.hpp), [src/prayer.hpp](src/prayer.hpp), [src/hijri.hpp](src/hijri.hpp) and [src/places.hpp](src/places.hpp).
 
 ## Prayer time method
 
@@ -63,7 +82,17 @@ The date follows the single calendar adopted at the 2016 Istanbul congress. Its 
   * Zilkade 1444 (May 2023): the conditions are met with room to spare, and Diyanet's own map shows western Alaska inside the visible area. The study above also finds them met, which gives 20 May; the official date is 21 May.
   * Zilhicce 1453 (March 2032): a borderline case. On the mainland only the western tip of Alaska qualifies, by 0.03° or two minutes.
 
-The Hijri date is given to the whole civil day, as in Diyanet's tables. Religiously the day begins at akşam, so the next date applies from then on.
+`hijri_date` gives one date to the whole civil day, as in Diyanet's tables. Religiously the day begins at akşam, so the interface changes the Hijri date at Diyanet's akşam time.
+
+## Map and place data
+
+| File | Source |
+|---|---|
+| `data/places.tsv` | [GeoNames](https://www.geonames.org) (CC BY 4.0), with names from Diyanet's place list; made by [tools/build_places.py](tools/build_places.py) |
+| `data/map.bin` | [Natural Earth](https://www.naturalearthdata.com) 1:50m (public domain); made by [tools/build_map.py](tools/build_map.py) |
+| `data/elevation.bin` | NOAA ETOPO1 (public domain), averaged to 10'; made by [tools/build_map.py](tools/build_map.py) |
+
+Diyanet publishes no coordinates, so its places are matched to GeoNames by name: 867 of 869 in Turkey and 6,908 of 7,648 elsewhere. Most of the rest are spelled differently in Diyanet's list. For a point away from any town the elevation is an average over about 18 km, marked with ≈.
 
 ## Accuracy
 
@@ -108,7 +137,6 @@ If you are running NixOS or have the Nix package manager installed, no manual de
 * A C++17 compatible compiler (e.g., `g++`)
 * `make`
 * GLFW 3 (`libglfw3-dev`)
-* GLEW (`libglew-dev`)
 * OpenGL libraries (`libgl1-mesa-dev`)
 
 ## Build and Installation

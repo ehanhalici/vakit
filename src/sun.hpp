@@ -76,14 +76,14 @@ SunPosition sun_position(double time, const Location& location,
                          const Atmosphere& atmosphere = {},
                          const EarthOrientation& earth = {});
 
+// Güneşin o an tam tepede olduğu yer. Rakım 0'dır.
+Location subsolar_point(double time);
+
 // Kırılma miktarı. Yükseklik kStandardHorizon'un altındaysa 0 (NREL SPA).
 double refraction(double altitude, const Atmosphere& atmosphere = {});
 
 // Standart atmosferde rakıma göre basınç (hPa).
 double standard_pressure(double elevation);
-
-// Yüksekten bakan gözlemcinin deniz ufku; doğuş/batış için eşik yüksekliği.
-double elevated_horizon(double elevation);
 
 // `near` anına en yakın meridyen geçişi.
 double solar_transit(double near, const Location& location,

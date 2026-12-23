@@ -43,6 +43,8 @@ struct MoonEvents {
 MoonPosition moon_position(double time, const Location& location,
                            const Atmosphere& atmosphere = {},
                            const EarthOrientation& earth = {});
+// Ay'ın o an tam tepede olduğu yer. Rakım 0'dır.
+Location sublunar_point(double time);
 MoonPhase moon_phase(double time);
 PhaseName phase_name(const MoonPhase& phase);
 

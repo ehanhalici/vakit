@@ -120,4 +120,15 @@ HijriDate hijri_date(Date date) {
     return {month.year, month.month, day};
 }
 
+Date religious_date(double time, double utc_offset, PrayerCalendar& calendar) {
+    // Yüksek enlemde akşam yerel gece yarısını aşabilir; bu yüzden önceki günden başlanır.
+    double midnight = std::floor((time + utc_offset) / kDay) * kDay - kDay;
+    for (;; midnight += kDay) {
+        Date date = utc_date(midnight);
+        auto prayers = calendar.times(date, utc_offset);
+        double evening = prayers ? prayers->aksam : midnight - utc_offset + 18 * kHour;
+        if (time < evening) return date;
+    }
+}
+
 }  // namespace vakit

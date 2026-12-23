@@ -69,6 +69,14 @@ MoonPosition moon_position(double time, const Location& location,
             std::asin(kMoonRadiusKm / distance) * DR2D};
 }
 
+Location sublunar_point(double time) {
+    Jd utc = to_jd(time), tt = utc_to_tt(utc);
+    iauASTROM astrom;
+    double equation_of_origins;
+    iauApci13(tt.day, tt.fraction, &astrom, &equation_of_origins);
+    return overhead_point(moon_direction(tt, astrom), astrom, utc);
+}
+
 MoonPhase moon_phase(double time) {
     Jd tt = utc_to_tt(to_jd(time));
     iauASTROM astrom;

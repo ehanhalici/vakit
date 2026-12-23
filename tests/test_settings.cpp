@@ -1,0 +1,70 @@
+#include "../src/settings.hpp"
+
+#include <random>
+
+#include "check.hpp"
+
+using namespace vakit;
+namespace fs = std::filesystem;
+
+namespace {
+
+void test_directory() {
+    const struct {
+        Platform platform;
+        std::map<std::string, std::string> environment;
+        const char* expected;
+    } cases[] = {
+        {Platform::Linux, {{"HOME", "/home/a"}}, "/home/a/.config/vakit"},
+        {Platform::Linux, {{"HOME", "/home/a"}, {"XDG_CONFIG_HOME", "/ayar"}}, "/ayar/vakit"},
+        {Platform::Linux, {{"HOME", "/home/a"}, {"XDG_CONFIG_HOME", "goreli"}}, "/home/a/.config/vakit"},
+        {Platform::Linux, {{"HOME", "/home/a"}, {"XDG_CONFIG_HOME", ""}}, "/home/a/.config/vakit"},
+        {Platform::Linux, {}, ""},
+        {Platform::MacOs, {{"HOME", "/Users/a"}}, "/Users/a/Library/Application Support/vakit"},
+        {Platform::MacOs, {}, ""},
+        {Platform::Windows, {{"APPDATA", "C:/Users/a/AppData/Roaming"}, {"HOME", "/x"}}, "C:/Users/a/AppData/Roaming/vakit"},
+        {Platform::Windows, {}, ""},
+        {Platform::Android, {{"HOME", "/"}}, ""},
+    };
+    for (const auto& c : cases) {
+        fs::path got = config_directory(c.platform, [&](const char* name) {
+            auto found = c.environment.find(name);
+            return found == c.environment.end() ? fs::path() : fs::path(found->second);
+        });
+        check(got == fs::path(c.expected), "klasör '%s', beklenen '%s'", got.string().c_str(), c.expected);
+    }
+}
+
+void write(const fs::path& directory, const char* text) { std::ofstream(directory / "vakit.conf") << text; }
+
+void test_file() {
+    const fs::path root = fs::temp_directory_path() / ("vakit-test-" + std::to_string(std::random_device{}()));
+    const fs::path directory = root / "yok" / "vakit";
+    check(!load_settings(directory), "olmayan dosya okundu");
+    check(save_settings(directory, {"Çankaya = Ankara", 39.9, -165.406421}), "yazılamadı");
+    check(save_settings(directory, {"Kadıköy", 40.978812, -0.0001}), "üstüne yazılamadı");
+    auto read = load_settings(directory);
+    check(read && read->place == "Kadıköy" && read->latitude == 40.978812 && read->longitude == -0.0001, "okunan farklı");
+    check(std::distance(fs::directory_iterator(directory), {}) == 1, "geçici dosya kaldı");
+
+    write(directory, "\n# not\n  enlem=1.5\r\nboylam =  2 \r\nbilinmeyen = 3\nbozuk satır\n");
+    read = load_settings(directory);
+    check(read && read->place.empty() && read->latitude == 1.5 && read->longitude == 2, "elle yazılan dosya");
+    for (const char* bad : {"", "enlem = 1\n", "enlem = 91\nboylam = 0\n", "enlem = 1\nboylam = 181\n",
+                            "enlem = nan\nboylam = 0\n", "enlem = 1,5\nboylam = 0\n", "enlem = x\nboylam = 0\n"}) {
+        write(directory, bad);
+        check(!load_settings(directory), "bozuk ayar kabul edildi: %s", bad);
+    }
+    check(!save_settings({}, {"", 0, 0}) && !load_settings({}), "boş klasör");
+    std::ofstream(root / "dosya") << "x";
+    check(!save_settings(root / "dosya", {"", 0, 0}), "klasör yerine dosya varken yazıldı sanıldı");
+    fs::remove_all(root);
+}
+
+}  // namespace
+
+int main() {
+    test_directory();
+    test_file();
+    return report("test_settings");
+}

@@ -172,6 +172,14 @@ void test_consistency() {
     check(up > 3 && down > 3, "78° kuzeyde şubatta batmayan %d, doğmayan %d gün", up, down);
 }
 
+// Tepe noktasında Ay başucundadır; paralaks orada yok denecek kadar azdır.
+void test_overhead() {
+    for (double time = unix_time({2024, 1, 1}); time < unix_time({2027, 1, 1}); time += 3.37 * 86400) {
+        double altitude = moon_position(time, sublunar_point(time)).altitude;
+        check(altitude > 89.99, "%.0f: tepe noktasında Ay %.4f derece", time, altitude);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -179,5 +187,6 @@ int main() {
     test_phase();
     test_usno();
     test_consistency();
+    test_overhead();
     return report("test_moon");
 }

@@ -16,6 +16,7 @@
 // 5 derecenin kırılma dahil yükseklik olduğu, yayımlanan takvimden çıkarıldı.
 #pragma once
 
+#include "prayer.hpp"
 #include "sun.hpp"
 
 namespace vakit {
@@ -35,8 +36,12 @@ struct HijriMonth {
 
 HijriMonth hijri_month(int year, int month);
 
-// Diyanet tablolarındaki gibi, miladi günün tamamına verilen tarih. Dinen gün
-// akşamla başlar: o günün akşam vaktinden sonra ertesi günün hicri tarihi geçerlidir.
+// Diyanet tablolarındaki gibi, miladi günün tamamına verilen tarih.
 HijriDate hijri_date(Date date);
+
+// Dinen gün akşamla başlar. Verilen anda hicri tarihi geçerli olan miladi gün:
+// Diyanet'in akşam vaktinden itibaren ertesi gündür, hicri tarih hijri_date ile bulunur.
+// Akşam vaktinin tanımsız olduğu kutup günlerinde gün, yerel saatle 18:00'de değişir.
+Date religious_date(double time, double utc_offset, PrayerCalendar& calendar);
 
 }  // namespace vakit

@@ -112,6 +112,43 @@ void test_continuity() {
     }
 }
 
+// Hicri gün gece yarısı değil, Diyanet'in akşam vaktinde değişir.
+void test_evening() {
+    const struct {
+        const char* name;
+        Location location;
+        const char* country;
+        double utc_offset;
+    } cases[] = {{"İstanbul", {41.01384, 28.94966}, "TR", 3 * 3600},
+                 {"Kiritimati", {1.87, -157.4}, "KI", 14 * 3600},
+                 {"Honolulu", {21.30694, -157.85833}, "US", -10 * 3600},
+                 {"Nome", {64.5011, -165.4064}, "US", -8 * 3600},  // yazın akşam gece yarısından sonra
+                 {"Longyearbyen", {78.2186, 15.6401}, "SJ", 3600},
+                 {"Güney Kutbu", {-90, 0}, "AQ", 0}};
+    int after_midnight = 0;
+    for (const auto& c : cases) {
+        PrayerCalendar calendar(c.location, c.country);
+        for (int d = 0; d < 365; d += 3) {
+            double start = unix_time({2026, 1, 1}) + d * 86400.0;
+            Date date = utc_date(start), next = utc_date(start + 86400);
+            auto prayers = calendar.times(date, c.utc_offset);
+            double evening = prayers ? prayers->aksam : start - c.utc_offset + 18 * 3600;
+            after_midnight += evening >= start + 86400 - c.utc_offset;
+            check(date_text(religious_date(evening - 1, c.utc_offset, calendar)) == date_text(date),
+                  "%s %s: akşamdan önce", c.name, date_text(date).c_str());
+            check(date_text(religious_date(evening, c.utc_offset, calendar)) == date_text(next),
+                  "%s %s: akşam girince", c.name, date_text(date).c_str());
+        }
+    }
+    check(after_midnight > 0, "akşamın gece yarısını aştığı durum sınanmadı");
+    // 1 Ramazan 1448, 8 Şubat 2027: teravih akşamı 7 Şubat'ta başlar.
+    PrayerCalendar istanbul({41.01384, 28.94966}, "TR");
+    double seven = unix_time({2027, 2, 7}) - 3 * 3600;
+    check(hijri_date(religious_date(seven + 12 * 3600, 3 * 3600, istanbul)).month == 8, "7 Şubat öğle hâlâ Şaban");
+    HijriDate night = hijri_date(religious_date(seven + 23 * 3600, 3 * 3600, istanbul));
+    check(night.month == 9 && night.day == 1, "7 Şubat gecesi 1 Ramazan olmalı");
+}
+
 }  // namespace
 
 int main() {
@@ -119,5 +156,6 @@ int main() {
     test_maps();
     test_daily();
     test_continuity();
+    test_evening();
     return report("test_hijri");
 }

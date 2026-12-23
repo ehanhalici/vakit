@@ -62,6 +62,14 @@ Direction sun_direction(Jd tt, const iauASTROM& astrom) {
     return apparent_direction(sun, astrom);
 }
 
+Location overhead_point(const Direction& direction, const iauASTROM& astrom, Jd utc) {
+    Jd ut1;
+    double ra, dec;
+    iauUtcut1(utc.day, utc.fraction, 0, &ut1.day, &ut1.fraction);
+    to_cirs(direction, astrom, &ra, &dec);
+    return {dec * DR2D, wrap_degrees((ra - iauEra00(ut1.day, ut1.fraction)) * DR2D)};
+}
+
 iauASTROM observer(Jd utc, const Location& location, const EarthOrientation& earth) {
     iauASTROM astrom;
     double equation_of_origins;
@@ -122,6 +130,14 @@ SunPosition sun_position(double time, const Location& location,
             sun.hour_angle};
 }
 
+Location subsolar_point(double time) {
+    Jd utc = to_jd(time), tt = utc_to_tt(utc);
+    iauASTROM astrom;
+    double equation_of_origins;
+    iauApci13(tt.day, tt.fraction, &astrom, &equation_of_origins);
+    return overhead_point(sun_direction(tt, astrom), astrom, utc);
+}
+
 double refraction(double altitude, const Atmosphere& atmosphere) {
     if (altitude < kStandardHorizon) return 0;
     // Saemundsson (Meeus, denklem 16.4)
@@ -132,11 +148,6 @@ double refraction(double altitude, const Atmosphere& atmosphere) {
 
 double standard_pressure(double elevation) {
     return 1013.25 * std::pow(1 - 2.25577e-5 * elevation, 5.25588);
-}
-
-double elevated_horizon(double elevation) {
-    // Kırılma dahil deniz ufku alçalması: 1,76' * sqrt(metre)
-    return kStandardHorizon - 1.76 / 60 * std::sqrt(std::fmax(elevation, 0));
 }
 
 double solar_transit(double near, const Location& location,

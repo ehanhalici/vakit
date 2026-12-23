@@ -5,15 +5,16 @@ SOFA = sofa/20231011/c/src
 BUILD = build
 
 SOFA_OBJS = $(patsubst $(SOFA)/%.c,$(BUILD)/sofa/%.o,$(filter-out $(SOFA)/t_sofa_c.c,$(wildcard $(SOFA)/*.c)))
-CORE_OBJS = $(BUILD)/sun.o $(BUILD)/moon.o $(BUILD)/prayer.o $(BUILD)/hijri.o
+CORE_OBJS = $(BUILD)/sun.o $(BUILD)/moon.o $(BUILD)/prayer.o $(BUILD)/hijri.o $(BUILD)/places.o \
+	$(BUILD)/settings.o
 LIB = $(BUILD)/libvakit.a
-TESTS = $(BUILD)/test_sun $(BUILD)/test_moon $(BUILD)/test_hijri $(BUILD)/test_prayer \
+TESTS = $(BUILD)/test_settings $(BUILD)/test_places $(BUILD)/test_sun $(BUILD)/test_moon $(BUILD)/test_hijri $(BUILD)/test_prayer \
 	$(BUILD)/test_diyanet
 
-# ImGui arayüzü. Silinince bu bölüm, main.cpp, imgui/ ve ImGuiDatePicker/ gider.
-UI_SRCS = main.cpp imgui/imgui.cpp imgui/imgui_demo.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp \
+# ImGui arayüzü. Silinince bu bölüm, main.cpp, ui/ ve imgui/ gider.
+UI_SRCS = main.cpp ui/map.cpp imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp \
 	imgui/imgui_widgets.cpp imgui/backends/imgui_impl_glfw.cpp \
-	imgui/backends/imgui_impl_opengl3.cpp ImGuiDatePicker/ImGuiDatePicker.cpp
+	imgui/backends/imgui_impl_opengl3.cpp
 UI_OBJS = $(patsubst %.cpp,$(BUILD)/ui/%.o,$(UI_SRCS))
 
 .PHONY: all run lib test clean moon-data
