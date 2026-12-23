@@ -1,6 +1,7 @@
-// Dünyanın şehir, ilçe ve kasabaları (data/places.tsv) ile ülke sınırları ve rakım
-// (data/map.bin, data/elevation.bin). Dosyaların biçimi ve kaynakları
-// tools/build_places.py ile tools/build_map.py'dedir. Arayüzle ilgisi yoktur; dosyayı
+// Dünyanın şehir, ilçe ve kasabaları (data/places.tsv), ülke sınırları ve rakım
+// (data/map.bin, data/elevation.bin), il ve ilçe sınırları (data/borders.bin).
+// Dosyaların biçimi ve kaynakları tools/ altındaki build_places.py, build_map.py ve
+// build_borders.py'dedir. Arayüzle ilgisi yoktur; dosyayı
 // okumak çağırana aittir (Android'de varlıklar dosya sisteminden okunmaz).
 #pragma once
 
@@ -88,6 +89,24 @@ private:
     std::vector<Country> countries_;
     std::vector<Ring> rings_;
     std::vector<std::int16_t> elevation_;
+};
+
+// Yakından bakınca çizilecek ayrıntılı sınırlar. İki alanın ortak sınırı bir kez geçer;
+// kıyılar ve göller kapalı halkalar oluşturur.
+class Borders {
+public:
+    enum class Kind { Coast, Country, Province, District, Lake };
+    struct Line {
+        Kind kind;
+        std::vector<World::Point> points;  // en az iki
+        World::Point low, high;            // sınırlayan kutu
+    };
+
+    explicit Borders(std::string_view data);
+    const std::vector<Line>& lines() const { return lines_; }
+
+private:
+    std::vector<Line> lines_;
 };
 
 }  // namespace vakit

@@ -125,6 +125,74 @@ void test_world(const Places& places, const World& world) {
     check(std::fabs(world.elevation(10, -180) - world.elevation(10, 180)) < 1e-9, "tarih çizgisi");
 }
 
+void test_borders(const World& world, const Borders& borders) {
+    const std::vector<Borders::Line>& lines = borders.lines();
+    int kinds[5] = {};
+    // Kıyılar ve göller kapalı halkalar oluşturmalı; açık uç, haritada boydan boya kara çizer.
+    std::map<std::pair<float, float>, int> ends;
+    for (const Borders::Line& line : lines) {
+        ++kinds[int(line.kind)];
+        if (line.kind != Borders::Kind::Coast && line.kind != Borders::Kind::Lake) continue;
+        for (const World::Point& p : {line.points.front(), line.points.back()}) ++ends[{p.longitude, p.latitude}];
+    }
+    std::printf("  Sınır çizgisi: %d kıyı, %d ülke, %d il, %d ilçe, %d göl\n", kinds[0], kinds[1], kinds[2], kinds[3], kinds[4]);
+    for (const auto& [point, count] : ends) check(count % 2 == 0, "açık kıyı ucu %.4f %.4f", point.second, point.first);
+
+    // Batıdaki kıyı kesişimlerinin sayısı tekse nokta karadadır; ülke haritasıyla aynı çıkmalı.
+    std::mt19937 random(1448);
+    std::uniform_real_distribution<float> sine(-0.85f, 0.98f), east(-180, 180);
+    std::vector<World::Point> points(3000);
+    for (World::Point& p : points) p = {east(random), std::asin(sine(random)) * 180 / float(M_PI)};
+    std::atomic<int> different = 0;
+    parallel_for(points.size(), [&](size_t k) {
+        bool land = false;
+        for (const Borders::Line& line : lines) {
+            if (line.kind != Borders::Kind::Coast || line.low.latitude > points[k].latitude ||
+                line.high.latitude < points[k].latitude || line.low.longitude > points[k].longitude) continue;
+            for (size_t i = 1; i < line.points.size(); ++i) {
+                const World::Point &a = line.points[i - 1], &b = line.points[i];
+                if ((a.latitude > points[k].latitude) == (b.latitude > points[k].latitude)) continue;
+                land ^= points[k].longitude > a.longitude + (b.longitude - a.longitude) *
+                                                  (points[k].latitude - a.latitude) / (b.latitude - a.latitude);
+            }
+        }
+        different += land != (world.country_at(points[k].latitude, points[k].longitude) != nullptr);
+    });
+    std::printf("  Kara ve deniz, %zu noktanın %d tanesinde ülke haritasından farklı\n", points.size(), different.load());
+    check(different < 60, "kıyı çizgileri ülke haritasına uymuyor");
+
+    // Bilinen iki yer arasındaki doğru parçasının kestiği sınırlar
+    const struct {
+        World::Point from, to;
+        Borders::Kind kind;
+        bool crossed;
+    } cases[] = {{{32.85f, 39.92f}, {30.52f, 39.77f}, Borders::Kind::Province, true},    // Ankara - Eskişehir
+                 {{32.85f, 39.92f}, {30.52f, 39.77f}, Borders::Kind::Country, false},
+                 {{32.86f, 39.90f}, {32.80f, 39.79f}, Borders::Kind::District, true},    // Çankaya - Gölbaşı
+                 {{32.86f, 39.90f}, {32.80f, 39.79f}, Borders::Kind::Province, false},
+                 {{26.56f, 41.68f}, {25.87f, 40.85f}, Borders::Kind::Country, true},     // Edirne - Dedeağaç
+                 {{33.36f, 35.25f}, {33.36f, 35.10f}, Borders::Kind::Country, true},     // Lefkoşa'nın kuzeyi ve güneyi
+                 {{2.35f, 48.85f}, {4.83f, 45.76f}, Borders::Kind::Province, true},      // Paris - Lyon
+                 {{-118.2f, 34.05f}, {-115.1f, 36.2f}, Borders::Kind::Province, true},   // Los Angeles - Las Vegas
+                 {{139.7f, 35.7f}, {138.6f, 35.66f}, Borders::Kind::Province, true}};    // Tokyo - Kofu
+    for (const auto& c : cases) {
+        auto side = [](World::Point a, World::Point b, World::Point p) {
+            return (double(b.longitude) - a.longitude) * (double(p.latitude) - a.latitude) >
+                   (double(b.latitude) - a.latitude) * (double(p.longitude) - a.longitude);
+        };
+        bool crossed = false;
+        for (const Borders::Line& line : lines) {
+            if (line.kind != c.kind) continue;
+            for (size_t i = 1; i < line.points.size() && !crossed; ++i) {
+                World::Point a = line.points[i - 1], b = line.points[i];
+                crossed = side(c.from, c.to, a) != side(c.from, c.to, b) && side(a, b, c.from) != side(a, b, c.to);
+            }
+        }
+        check(crossed == c.crossed, "%.2f %.2f - %.2f %.2f: tür %d sınırı %s", c.from.latitude, c.from.longitude,
+              c.to.latitude, c.to.longitude, int(c.kind), crossed ? "var" : "yok");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -135,5 +203,6 @@ int main() {
     test_coverage(places);
     test_nearest(places);
     test_world(places, world);
+    test_borders(world, Borders(read_file("data/borders.bin")));
     return report("test_places");
 }

@@ -15,7 +15,7 @@ public:
         const vakit::Place* place;  // adı görünen bir yere tıklandıysa
     };
 
-    MapView(const vakit::Places& places, const vakit::World& world);  // GL bağlamı ister
+    MapView(const vakit::Places& places, const vakit::World& world, const vakit::Borders& borders);  // GL bağlamı ister
 
     // Bütün dünyayı gösterir; geçiş yumuşaktır.
     void show_world();
@@ -50,11 +50,15 @@ private:
 
     void clamp(View& view) const;
     void draw_texture(ImDrawList* list, unsigned texture) const;
+    void draw_ground(ImDrawList* list) const;
+    void draw_line(ImDrawList* list, const std::vector<vakit::World::Point>& points, vakit::World::Point low,
+                   vakit::World::Point high, ImU32 color, float width) const;
     void find_labels(ImFont* font);
 
     const vakit::Places& places_;
     const vakit::World& world_;
-    unsigned land_ = 0, night_ = 0;
+    const vakit::Borders& borders_;
+    unsigned world_texture_ = 0, ground_ = 0, water_ = 0, night_ = 0;
     View view_, target_;
     ImVec2 origin_, size_, middle_, area_;  // pencere ve görünen alan
     bool whole_world_ = true, hovered_ = false;

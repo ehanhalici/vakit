@@ -777,7 +777,8 @@ void set_style() {
 void run(GLFWwindow* window) {
     const Places places(read_file("data/places.tsv"));
     const World world(read_file("data/map.bin"), read_file("data/elevation.bin"));
-    MapView map(places, world);
+    const Borders borders(read_file("data/borders.bin"));
+    MapView map(places, world, borders);
     restore_spot(places, world);
 
     int busy = 0;  // olaydan sonra art arda çizilecek kare; ImGui'nin yerleşmesi birkaç kare alır

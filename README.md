@@ -14,7 +14,7 @@ Sun and Moon positions, rise and set times, Moon phases, and the Diyanet (Turkey
 ## Interface
 
 * **Sky:** a world map with the Sun, the Moon in its current phase, their paths over the next 24 hours, and day, twilight and night. The top shows only the Hijri and the Gregorian date.
-* **Place selection** (`Yer seç`): zoom, drag and click anywhere, or search for a city or district.
+* **Place selection** (`Yer seç`): zoom, drag and click anywhere, or search for a city or district. Province borders appear as you zoom in, then district borders.
 * The strip at the bottom shows the selected place with its UTC offset and elevation, and its prayer times. Drag the day bar to change the time; click the date for a calendar. Hover over the Sun, the Moon, the Hijri date or a prayer for details.
 
 The last selected place is kept in `vakit.conf` and restored at the next start:
@@ -90,9 +90,12 @@ The date follows the single calendar adopted at the 2016 Istanbul congress. Its 
 |---|---|
 | `data/places.tsv` | [GeoNames](https://www.geonames.org) (CC BY 4.0), with names from Diyanet's place list; made by [tools/build_places.py](tools/build_places.py) |
 | `data/map.bin` | [Natural Earth](https://www.naturalearthdata.com) 1:50m (public domain); made by [tools/build_map.py](tools/build_map.py) |
+| `data/borders.bin` | Coasts, provinces and districts from [geoBoundaries](https://www.geoboundaries.org) CGAZ (CC BY 4.0), simplified to about 220 m; lakes from Natural Earth 1:10m; made by [tools/build_borders.py](tools/build_borders.py) |
 | `data/elevation.bin` | NOAA ETOPO1 (public domain), averaged to 10'; made by [tools/build_map.py](tools/build_map.py) |
 
-Diyanet publishes no coordinates, so its places are matched to GeoNames by name: 867 of 869 in Turkey and 6,908 of 7,648 elsewhere. Most of the rest are spelled differently in Diyanet's list. For a point away from any town the elevation is an average over about 18 km, marked with ≈.
+Diyanet publishes no coordinates, so its places are matched to GeoNames by name: 867 of 869 in Turkey and 6,908 of 7,648 elsewhere. Most of the rest are spelled differently in Diyanet's list. The borders show what the source calls the first and second level below the country; in some countries the second level is larger than a district.
+
+For a point away from any town the elevation is an average over about 18 km, marked with ≈.
 
 ## Accuracy
 
@@ -141,7 +144,7 @@ If you are running NixOS or have the Nix package manager installed, no manual de
 
 ## Build and Installation
 
-1. Navigate to the project directory.
+1. Clone with the ImGui submodule: `git clone --recursive https://github.com/ehanhalici/vakit.git`, or run `git submodule update --init` in an existing clone. Then enter the project directory.
 2. (Optional) If you use Nix, drop into the development shell to automatically load all required dependencies:
 
 ```bash

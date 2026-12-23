@@ -11,10 +11,13 @@ using namespace vakit;
 namespace {
 
 constexpr double kDegree = 0.017453292519943295;  // radyan
-constexpr int kWidth = 4320, kHeight = 2160;       // arazi dokusu
+constexpr int kWidth = 4320, kHeight = 2160;  // dünya dokusu
 constexpr int kNightWidth = 1024, kNightHeight = 512;
-constexpr double kMaximumScale = 400;  // piksel / derece; sınır çizgileri daha ayrıntılı değil
+// Ölçekler piksel / derecedir.
+constexpr double kMaximumScale = 800;  // sınır çizgileri daha ayrıntılı değil
+constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
 constexpr float kSnapPixels = 12, kDragPixels = 4;
+constexpr ImU32 kLakeColor = IM_COL32(20, 40, 60, 90);
 constexpr std::size_t kMaximumLabels = 90;
 constexpr int kExaminedLabels = 4000;
 
@@ -77,39 +80,43 @@ std::vector<bool> fill(const World& world, bool lakes) {
     return inside;
 }
 
-std::vector<ImU32> paint_land(const World& world) {
-    const std::vector<bool> land = fill(world, false), lake = fill(world, true);
-    std::vector<ImU32> pixels(std::size_t(kWidth) * kHeight);
-    auto paint = [&](int first, int step) {
-        for (int row = first; row < kHeight; row += step) {
-            float latitude = 90 - (row + 0.5f) / 12;
-            float east_metres = 111320 / 3.0f * std::max(0.05f, std::cos(latitude * float(kDegree)));
-            for (int column = 0; column < kWidth; ++column) {
-                std::size_t i = std::size_t(row) * kWidth + column;
-                float longitude = (column + 0.5f) / 12 - 180;
-                float height = float(world.elevation(latitude, longitude));
-                Color color;
-                if (land[i] && !lake[i]) {
-                    color = land_color(height, latitude);
-                    // Kuzeybatıdan ışık
-                    float east = float(world.elevation(latitude, longitude + 1 / 6.0) -
-                                       world.elevation(latitude, longitude - 1 / 6.0)) / east_metres;
-                    float north = float(world.elevation(std::min(90.0, latitude + 1 / 6.0), longitude) -
-                                        world.elevation(std::max(-90.0, latitude - 1 / 6.0), longitude)) / (111320 / 3.0f);
-                    float light = std::clamp(1 + 7 * (east - north), 0.7f, 1.25f);
-                    color = {color.r * light, color.g * light, color.b * light};
-                } else {
-                    float depth = lake[i] ? 0 : std::clamp(-height / 6000, 0.0f, 1.0f);
-                    color = mix({66, 116, 150}, {24, 58, 94}, std::sqrt(depth));
-                }
+Color ground_color(const World& world, float latitude, float longitude) {
+    // Deniz dibi kıyıdaki karayı gölgelemesin
+    auto height = [&](double north, double east) {
+        return std::max(0.0f, float(world.elevation(std::clamp(latitude + north, -90.0, 90.0), longitude + east)));
+    };
+    Color color = land_color(height(0, 0), latitude);
+    // Kuzeybatıdan ışık
+    float east_metres = 111320 / 3.0f * std::max(0.05f, std::cos(latitude * float(kDegree)));
+    float east = (height(0, 1 / 6.0) - height(0, -1 / 6.0)) / east_metres;
+    float north = (height(1 / 6.0, 0) - height(-1 / 6.0, 0)) / (111320 / 3.0f);
+    float light = std::clamp(1 + 7 * (east - north), 0.7f, 1.25f);
+    return {color.r * light, color.g * light, color.b * light};
+}
+
+Color water_color(float elevation) {
+    return mix({66, 116, 150}, {24, 58, 94}, std::sqrt(std::clamp(-elevation / 6000, 0.0f, 1.0f)));
+}
+
+// Bütün dünyayı `width` x `width / 2` piksele boyar; color(piksel, enlem, boylam).
+template <class Function>
+std::vector<ImU32> paint(int width, Function color) {
+    const int height = width / 2;
+    const float step = 360.0f / width;
+    std::vector<ImU32> pixels(std::size_t(width) * height);
+    auto rows = [&](int first, int stride) {
+        for (int row = first; row < height; row += stride) {
+            for (int column = 0; column < width; ++column) {
+                std::size_t i = std::size_t(row) * width + column;
+                Color c = color(i, 90 - (row + 0.5f) * step, (column + 0.5f) * step - 180);
                 auto byte = [](float v) { return int(std::clamp(v, 0.0f, 255.0f)); };
-                pixels[i] = IM_COL32(byte(color.r), byte(color.g), byte(color.b), 255);
+                pixels[i] = IM_COL32(byte(c.r), byte(c.g), byte(c.b), 255);
             }
         }
     };
     int count = std::clamp(int(std::thread::hardware_concurrency()), 1, 16);
     std::vector<std::thread> threads;
-    for (int i = 0; i < count; ++i) threads.emplace_back(paint, i, count);
+    for (int i = 0; i < count; ++i) threads.emplace_back(rows, i, count);
     for (std::thread& thread : threads) thread.join();
     return pixels;
 }
@@ -129,13 +136,27 @@ double wrap(double longitude) { return std::remainder(longitude, 360.0); }
 
 }  // namespace
 
-MapView::MapView(const Places& places, const World& world) : places_(places), world_(world) {
+MapView::MapView(const Places& places, const World& world, const Borders& borders)
+    : places_(places), world_(world), borders_(borders) {
     // glGenerateMipmap, GL 1.1 başlığında yoktur; yoksa küçültmede doku titrer.
     auto generate = reinterpret_cast<void (*)(GLenum)>(glfwGetProcAddress("glGenerateMipmap"));
-    std::vector<ImU32> pixels = paint_land(world);
-    land_ = make_texture(generate);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kWidth, kHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    if (generate) generate(GL_TEXTURE_2D);
+    auto upload = [&](int width, const std::vector<ImU32>& pixels) {
+        unsigned texture = make_texture(generate);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, width / 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        if (generate) generate(GL_TEXTURE_2D);
+        return texture;
+    };
+    auto ground = [&](std::size_t, float latitude, float longitude) { return ground_color(world, latitude, longitude); };
+    auto water = [&](std::size_t, float latitude, float longitude) {
+        return water_color(float(world.elevation(latitude, longitude)));
+    };
+    const std::vector<bool> land = fill(world, false), lake = fill(world, true);
+    world_texture_ = upload(kWidth, paint(kWidth, [&](std::size_t i, float latitude, float longitude) {
+        return lake[i] ? water_color(0) : land[i] ? ground(i, latitude, longitude) : water(i, latitude, longitude);
+    }));
+    // Yakında kıyı çizgiden kesilir; kara ve su ayrı durur. Rakım verisi bu kadar ayrıntılı.
+    ground_ = upload(kWidth / 2, paint(kWidth / 2, ground));
+    water_ = upload(kWidth / 2, paint(kWidth / 2, water));
     night_ = make_texture(false);
 }
 
@@ -230,30 +251,111 @@ void MapView::draw_texture(ImDrawList* list, unsigned texture) const {
     list->AddImage(ImTextureID(texture), origin_, end, ImVec2(u(origin_.x), v(origin_.y)), ImVec2(u(end.x), v(end.y)));
 }
 
-void MapView::draw_land(ImDrawList* list) const {
-    draw_texture(list, land_);
+void MapView::draw_line(ImDrawList* list, const std::vector<World::Point>& points, World::Point low,
+                        World::Point high, ImU32 color, float width) const {
     const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale;
     const double east = west + size_.x / view_.scale;
     const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;
     const double south = north - size_.y / view_.scale;
-    const bool close = view_.scale > 12;
-    for (const World::Ring& ring : world_.rings()) {
-        if (ring.low.latitude > north || ring.high.latitude < south) continue;
-        if ((ring.high.latitude - ring.low.latitude) * view_.scale < 1.5) continue;
-        ImU32 color = ring.country == World::kLake ? IM_COL32(20, 40, 60, 90) : IM_COL32(16, 24, 34, close ? 170 : 120);
-        for (double shift = std::ceil((west - ring.high.longitude) / 360) * 360; ring.low.longitude + shift <= east; shift += 360) {
-            ImVec2 last(-1e6f, -1e6f);
-            for (const World::Point& p : ring.points) {
-                ImVec2 point(middle_.x + float((p.longitude + shift - view_.longitude) * view_.scale),
-                             middle_.y - float((p.latitude - view_.latitude) * view_.scale));
-                if (std::fabs(point.x - last.x) + std::fabs(point.y - last.y) < 1.5f) continue;
-                last = point;
-                // Tarih çizgisi ve kutup boyunca giden kapanış kenarları sınır değildir.
-                bool edge = std::fabs(p.longitude) > 179.99f || p.latitude < -89.9f;
-                if (edge) list->PathStroke(color, 0, close ? 1.4f : 1.0f);
-                else list->PathLineTo(point);
+    if (low.latitude > north || high.latitude < south) return;
+    if (std::max(high.latitude - low.latitude, high.longitude - low.longitude) * view_.scale < 1.5) return;
+    for (double shift = std::ceil((west - high.longitude) / 360) * 360; low.longitude + shift <= east; shift += 360) {
+        ImVec2 last(-1e6f, -1e6f);
+        for (const World::Point& p : points) {
+            ImVec2 point(middle_.x + float((p.longitude + shift - view_.longitude) * view_.scale),
+                         middle_.y - float((p.latitude - view_.latitude) * view_.scale));
+            bool near = std::fabs(point.x - last.x) + std::fabs(point.y - last.y) < 1.5f;
+            if (near && &p != &points.back()) continue;  // uç kalır ki çizgiler birleşsin
+            last = point;
+            // Tarih çizgisi ve kutup boyunca giden kapanış kenarları sınır değildir.
+            bool edge = std::fabs(p.longitude) > 179.99f || p.latitude < -89.9f;
+            if (edge) list->PathStroke(color, 0, width);
+            else list->PathLineTo(point);
+        }
+        list->PathStroke(color, 0, width);
+    }
+}
+
+// Kıyı çizgilerinin içini ekranın piksel satırlarıyla doldurur; göller dışarıda kalır.
+void MapView::draw_ground(ImDrawList* list) const {
+    const int height = int(size_.y);
+    std::vector<std::vector<float>> coast(height), lakes(height);
+    const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;  // en üst satır
+    auto cut = [&](const std::vector<World::Point>& points, World::Point low, World::Point high,
+                   std::vector<std::vector<float>>& rows) {
+        if (low.latitude > north || high.latitude < north - height / view_.scale) return;
+        for (std::size_t i = 1; i < points.size(); ++i) {
+            const World::Point *a = &points[i - 1], *b = &points[i];
+            if (a->latitude < b->latitude) std::swap(a, b);
+            int first = int(std::max(0.0, std::ceil((north - a->latitude) * view_.scale - 0.5)));
+            int last = int(std::min<double>(height, std::ceil((north - b->latitude) * view_.scale - 0.5)));
+            for (int row = first; row < last; ++row) {
+                double t = (a->latitude - (north - (row + 0.5) / view_.scale)) / (a->latitude - b->latitude);
+                rows[row].push_back(float(a->longitude + (b->longitude - a->longitude) * t));
             }
-            list->PathStroke(color, 0, close ? 1.4f : 1.0f);
+        }
+    };
+    for (const Borders::Line& line : borders_.lines()) {
+        if (line.kind == Borders::Kind::Coast) cut(line.points, line.low, line.high, coast);
+        if (line.kind == Borders::Kind::Lake) cut(line.points, line.low, line.high, lakes);
+    }
+
+    const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale;
+    const double east = west + size_.x / view_.scale;
+    list->PushTextureID(ImTextureID(ground_));
+    for (int row = 0; row < height; ++row) {
+        std::sort(coast[row].begin(), coast[row].end());
+        std::sort(lakes[row].begin(), lakes[row].end());
+        const float v = float((90 - north + (row + 0.5) / view_.scale) / 180), y = origin_.y + row;
+        auto span = [&](double from, double to) {
+            for (double shift = std::ceil((west - to) / 360) * 360; from + shift <= east; shift += 360) {
+                double left = std::max(from + shift, west), right = std::min(to + shift, east);
+                if (left >= right) continue;
+                list->AddImage(ImTextureID(ground_), ImVec2(origin_.x + float((left - west) * view_.scale), y),
+                               ImVec2(origin_.x + float((right - west) * view_.scale), y + 1),
+                               ImVec2(float((left + 180) / 360), v), ImVec2(float((right + 180) / 360), v));
+            }
+        };
+        for (std::size_t i = 0; i + 1 < coast[row].size(); i += 2) {
+            float from = coast[row][i];
+            const float to = coast[row][i + 1];
+            for (std::size_t j = 0; j + 1 < lakes[row].size() && from < to; j += 2) {
+                if (lakes[row][j + 1] <= from || lakes[row][j] >= to) continue;
+                if (lakes[row][j] > from) span(from, lakes[row][j]);
+                from = lakes[row][j + 1];
+            }
+            if (from < to) span(from, to);
+        }
+    }
+    list->PopTextureID();
+}
+
+void MapView::draw_land(ImDrawList* list) const {
+    const bool close = view_.scale > kProvinceScale;
+    draw_texture(list, close ? water_ : world_texture_);
+    if (!close) {
+        for (const World::Ring& ring : world_.rings()) {
+            ImU32 color = ring.country == World::kLake ? kLakeColor : IM_COL32(16, 24, 34, view_.scale > 12 ? 170 : 120);
+            draw_line(list, ring.points, ring.low, ring.high, color, view_.scale > 12 ? 1.4f : 1.0f);
+        }
+        return;
+    }
+    draw_ground(list);
+    // Çizgiler eşiği geçince birden değil, yakınlaştıkça belirir. Önemli olan üstte kalır.
+    auto alpha = [&](double start, int full) { return int(full * smooth(float(start), float(start * 1.5), float(view_.scale))); };
+    const struct {
+        Borders::Kind kind;
+        ImU32 color;
+        float width;
+    } layers[] = {{Borders::Kind::Lake, kLakeColor, 1.2f},
+                  {Borders::Kind::District, IM_COL32(16, 24, 34, alpha(kDistrictScale, 130)), 1.0f},
+                  {Borders::Kind::Province, IM_COL32(12, 18, 28, alpha(kProvinceScale, 210)), 1.6f},
+                  {Borders::Kind::Coast, IM_COL32(16, 24, 34, 170), 1.4f},
+                  {Borders::Kind::Country, IM_COL32(12, 16, 24, 230), 2.4f}};
+    for (const auto& layer : layers) {
+        if (!(layer.color >> IM_COL32_A_SHIFT)) continue;
+        for (const Borders::Line& line : borders_.lines()) {
+            if (line.kind == layer.kind) draw_line(list, line.points, line.low, line.high, layer.color, layer.width);
         }
     }
 }

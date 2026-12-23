@@ -85,6 +85,14 @@ T take(std::string_view& data) {  // küçük uçlu; hedef platformların hepsi 
 }
 
 // Çift-tek kuralı; ülke delikleri de halka olduğundan kendiliğinden düşer.
+void bound(const std::vector<World::Point>& points, World::Point& low, World::Point& high) {
+    low = high = points[0];
+    for (const World::Point& p : points) {
+        low = {std::min(low.longitude, p.longitude), std::min(low.latitude, p.latitude)};
+        high = {std::max(high.longitude, p.longitude), std::max(high.latitude, p.latitude)};
+    }
+}
+
 bool crosses(const World::Ring& ring, float latitude, float longitude) {
     if (latitude < ring.low.latitude || latitude > ring.high.latitude ||
         longitude > ring.high.longitude) return false;
@@ -220,11 +228,7 @@ World::World(std::string map, std::string_view elevation) : map_(std::move(map))
         if (rest.size() < bytes || ring.points.empty()) throw std::runtime_error("harita dosyası eksik");
         std::memcpy(ring.points.data(), rest.data(), bytes);
         rest.remove_prefix(bytes);
-        ring.low = ring.high = ring.points[0];
-        for (const Point& p : ring.points) {
-            ring.low = {std::min(ring.low.longitude, p.longitude), std::min(ring.low.latitude, p.latitude)};
-            ring.high = {std::max(ring.high.longitude, p.longitude), std::max(ring.high.latitude, p.latitude)};
-        }
+        bound(ring.points, ring.low, ring.high);
     }
     elevation_.resize(std::size_t(kRows) * kColumns);
     if (elevation.size() != elevation_.size() * 2) throw std::runtime_error("rakım dosyası eksik");
@@ -255,6 +259,26 @@ double World::elevation(double latitude, double longitude) const {
     };
     return (1 - fy) * ((1 - fx) * at(row, column) + fx * at(row, column + 1)) +
            fy * ((1 - fx) * at(row + 1, column) + fx * at(row + 1, column + 1));
+}
+
+Borders::Borders(std::string_view data) {
+    constexpr double kSteps = 5000;  // derece başına adım
+    lines_.resize(take<std::uint32_t>(data));
+    for (Line& line : lines_) {
+        int kind = take<std::uint8_t>(data);
+        std::size_t count = take<std::uint16_t>(data);
+        if (kind > int(Kind::Lake) || count < 2) throw std::runtime_error("sınır dosyası bozuk");
+        line.kind = Kind(kind);
+        line.points.reserve(count);
+        std::int32_t x = take<std::int32_t>(data), y = take<std::int32_t>(data);
+        line.points.push_back({float(x / kSteps), float(y / kSteps)});
+        while (line.points.size() < count) {
+            x += take<std::int16_t>(data);
+            y += take<std::int16_t>(data);
+            line.points.push_back({float(x / kSteps), float(y / kSteps)});
+        }
+        bound(line.points, line.low, line.high);
+    }
 }
 
 }  // namespace vakit
