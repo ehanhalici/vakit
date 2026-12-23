@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,7 +53,17 @@ private:
     std::vector<Key> keys_;
     std::vector<Place> places_;
     std::vector<std::pair<std::string_view, std::string_view>> countries_;
-    std::vector<std::vector<int>> cells_;    // 1 derecelik kareler
+
+    // Dengeli k-d ağacı: her aralığın ortası, birim küredeki noktaları `axis` ekseninde böler.
+    struct Node {
+        float position[3];
+        int place;
+    };
+    static void build(Node* first, Node* last, int axis);
+    static void search(const Node* first, const Node* last, int axis, const float* target, float& best, int& place);
+    std::vector<Node> tree_;                                        // bütün yerler
+    std::vector<Node> country_trees_;                               // ülke ülke art arda
+    std::map<std::string_view, std::pair<int, int>> country_ranges_;  // country_trees_ içindeki aralık
 };
 
 // Yer yüzeyinde iki nokta arası, km (küre).
@@ -69,7 +80,8 @@ public:
     struct Ring {
         int country;  // kLake: göl
         std::vector<Point> points;
-        Point low, high;  // sınırlayan kutu
+        std::vector<float> detail;  // bkz. Borders::Line::detail
+        Point low, high;            // sınırlayan kutu
     };
     static constexpr int kLake = -1;
     static constexpr int kRows = 1081, kColumns = 2160;  // rakım ızgarası, 10'
@@ -96,17 +108,27 @@ private:
 class Borders {
 public:
     enum class Kind { Coast, Country, Province, District, Lake };
+    static constexpr int kKinds = 5;
+    static constexpr std::size_t kLongest = 128;
+    // Uzun sınırlar en çok kLongest noktalı, uç uca parçalardır; görünmeyeni atlamak ucuz olur.
     struct Line {
-        Kind kind;
-        std::vector<World::Point> points;  // en az iki
-        World::Point low, high;            // sınırlayan kutu
+        const World::Point* points;
+        // Noktanın atılabileceği en büyük sapma, derece. Çizerken bir pikselden küçük
+        // ayrıntılar bununla atlanır; parçanın ilk ve son noktası hiç atlanmaz.
+        const float* detail;
+        std::size_t count;       // en az iki
+        World::Point low, high;  // sınırlayan kutu
     };
 
     explicit Borders(std::string_view data);
-    const std::vector<Line>& lines() const { return lines_; }
+    Borders(const Borders&) = delete;  // Line'lar points_ ile detail_'i gösterir
+    Borders& operator=(const Borders&) = delete;
+    const std::vector<Line>& lines(Kind kind) const { return lines_[int(kind)]; }
 
 private:
-    std::vector<Line> lines_;
+    std::vector<World::Point> points_;
+    std::vector<float> detail_;
+    std::vector<Line> lines_[kKinds];
 };
 
 }  // namespace vakit

@@ -73,7 +73,6 @@ void append_plain(std::string& out, std::string_view text) {
     if (word) out += ' ';
 }
 
-int cell(int latitude, int longitude) { return (latitude + 90) * 360 + (longitude + 540) % 360; }
 
 template <class T>
 T take(std::string_view& data) {  // küçük uçlu; hedef platformların hepsi öyle
@@ -85,11 +84,49 @@ T take(std::string_view& data) {  // küçük uçlu; hedef platformların hepsi 
 }
 
 // Çift-tek kuralı; ülke delikleri de halka olduğundan kendiliğinden düşer.
-void bound(const std::vector<World::Point>& points, World::Point& low, World::Point& high) {
+void bound(const World::Point* points, std::size_t count, World::Point& low, World::Point& high) {
     low = high = points[0];
-    for (const World::Point& p : points) {
+    for (std::size_t i = 1; i < count; ++i) {
+        const World::Point& p = points[i];
         low = {std::min(low.longitude, p.longitude), std::min(low.latitude, p.latitude)};
         high = {std::max(high.longitude, p.longitude), std::max(high.latitude, p.latitude)};
+    }
+}
+
+void unit_vector(double latitude, double longitude, float* out) {
+    double phi = latitude * kDegree, lambda = longitude * kDegree;
+    out[0] = float(std::cos(phi) * std::cos(lambda));
+    out[1] = float(std::cos(phi) * std::sin(lambda));
+    out[2] = float(std::sin(phi));
+}
+
+// Douglas-Peucker: her noktaya, çizgi kaç derecelik sapmayla sadeleştirilirse atılacağını
+// yazar. Uçların değeri sonsuzdur.
+void find_detail(const World::Point* points, std::size_t count, float* detail) {
+    struct Part {
+        std::size_t first, last;
+        float limit;  // bir nokta, onu ortaya çıkaran bölmeden önemli olamaz
+    };
+    constexpr float kAlways = std::numeric_limits<float>::max();
+    detail[0] = detail[count - 1] = kAlways;
+    std::vector<Part> parts = {{0, count - 1, kAlways}};
+    while (!parts.empty()) {
+        const Part part = parts.back();
+        parts.pop_back();
+        if (part.last - part.first < 2) continue;
+        const World::Point a = points[part.first], b = points[part.last];
+        const float dx = b.longitude - a.longitude, dy = b.latitude - a.latitude, length = dx * dx + dy * dy;
+        float worst = -1;
+        std::size_t index = 0;
+        for (std::size_t i = part.first + 1; i < part.last; ++i) {
+            float x = points[i].longitude - a.longitude, y = points[i].latitude - a.latitude;
+            float t = length > 0 ? std::clamp((x * dx + y * dy) / length, 0.0f, 1.0f) : 0;
+            float distance = (x - t * dx) * (x - t * dx) + (y - t * dy) * (y - t * dy);
+            if (distance > worst) worst = distance, index = i;
+        }
+        detail[index] = std::min(part.limit, std::sqrt(worst));
+        parts.push_back({part.first, index, detail[index]});
+        parts.push_back({index, part.last, detail[index]});
     }
 }
 
@@ -116,7 +153,7 @@ double distance_km(double latitude1, double longitude1, double latitude2, double
     return 2 * kEarthRadiusKm * std::asin(std::sqrt(std::min(1.0, h)));
 }
 
-Places::Places(std::string data) : data_(std::move(data)), cells_(181 * 360) {
+Places::Places(std::string data) : data_(std::move(data)) {
     std::string_view rest = data_;
     auto line = [&rest] {
         std::size_t end = rest.find('\n');
@@ -135,8 +172,6 @@ Places::Places(std::string data) : data_(std::move(data)), cells_(181 * 360) {
         Place place{f[0], f[1], regions.at(parse_integer(f[3])), zones.at(parse_integer(f[4])), f[2],
                     {parse_decimal(f[5]), parse_decimal(f[6]), parse_decimal(f[7])},
                     parse_integer(f[8])};
-        cells_[cell(int(std::floor(place.location.latitude)), int(std::floor(place.location.longitude)))]
-            .push_back(int(places_.size()));
         Key key{" ", 0, 0};
         append_plain(key.text, place.name);
         key.other = key.text.size() - 1;
@@ -147,6 +182,47 @@ Places::Places(std::string data) : data_(std::move(data)), cells_(181 * 360) {
         places_.push_back(place);
         keys_.push_back(std::move(key));
     }
+
+    std::map<std::string_view, std::vector<Node>> countries;
+    for (const Place& place : places_) {
+        Node node{{}, int(tree_.size())};
+        unit_vector(place.location.latitude, place.location.longitude, node.position);
+        tree_.push_back(node);
+        countries[place.country].push_back(node);
+    }
+    build(tree_.data(), tree_.data() + tree_.size(), 0);
+    country_trees_.reserve(places_.size());
+    for (auto& [code, nodes] : countries) {
+        build(nodes.data(), nodes.data() + nodes.size(), 0);
+        country_ranges_[code] = {int(country_trees_.size()), int(country_trees_.size() + nodes.size())};
+        country_trees_.insert(country_trees_.end(), nodes.begin(), nodes.end());
+    }
+}
+
+void Places::build(Node* first, Node* last, int axis) {
+    if (last - first < 2) return;
+    Node* middle = first + (last - first) / 2;
+    std::nth_element(first, middle, last, [axis](const Node& a, const Node& b) { return a.position[axis] < b.position[axis]; });
+    build(first, middle, (axis + 1) % 3);
+    build(middle + 1, last, (axis + 1) % 3);
+}
+
+// `best`, bulunan en yakın yerin kiriş uzunluğunun karesidir.
+void Places::search(const Node* first, const Node* last, int axis, const float* target, float& best, int& place) {
+    if (first == last) return;
+    const Node* middle = first + (last - first) / 2;
+    float distance = 0;
+    for (int i = 0; i < 3; ++i) {
+        distance += (middle->position[i] - target[i]) * (middle->position[i] - target[i]);
+    }
+    if (distance < best) best = distance, place = middle->place;
+    const float side = target[axis] - middle->position[axis];
+    const int next = (axis + 1) % 3;
+    if (side < 0) search(first, middle, next, target, best, place);
+    else search(middle + 1, last, next, target, best, place);
+    if (side * side >= best) return;
+    if (side < 0) search(middle + 1, last, next, target, best, place);
+    else search(first, middle, next, target, best, place);
 }
 
 std::string_view Places::country_name(std::string_view code) const {
@@ -156,33 +232,18 @@ std::string_view Places::country_name(std::string_view code) const {
 }
 
 const Place* Places::nearest(double latitude, double longitude, std::string_view country) const {
-    const int row = int(std::floor(latitude)), column = int(std::floor(longitude));
-    const Place* best = nullptr;
-    double best_distance = std::numeric_limits<double>::max();
-    auto visit = [&](int r, int c) {
-        for (int i : cells_[cell(r, c)]) {
-            const Place& place = places_[i];
-            if (!country.empty() && place.country != country) continue;
-            double distance = distance_km(latitude, longitude, place.location.latitude,
-                                          place.location.longitude);
-            if (distance < best_distance) best = &place, best_distance = distance;
-        }
-    };
-    for (int radius = 0; radius <= 180; ++radius) {
-        for (int r = std::max(row - radius, -90); r <= std::min(row + radius, 90); ++r) {
-            bool edge = std::abs(r - row) == radius;
-            for (int c = -radius; c <= radius; c += edge || radius == 0 ? 1 : 2 * radius) {
-                visit(r, column + c);
-            }
-        }
-        // Halkanın dışındaki her yer en az bu kadar uzaktadır. Boylam farkı kutba doğru
-        // kısaldığından en kısa yol, halkanın kutba yakın ucundaki enlemden ölçülür.
-        double top = std::min(90.0, std::fabs(latitude) + radius + 1);
-        double across = radius < 180 ? std::asin(std::cos(top * kDegree) *
-                                                 std::sin(std::min(90, radius) * kDegree)) / kDegree : 180;
-        if (best && best_distance < std::min<double>(radius, across) * kDegree * kEarthRadiusKm) break;
+    const Node *first = tree_.data(), *last = first + tree_.size();
+    if (!country.empty()) {
+        auto found = country_ranges_.find(country);
+        if (found == country_ranges_.end()) return nullptr;
+        first = country_trees_.data() + found->second.first;
+        last = country_trees_.data() + found->second.second;
     }
-    return best;
+    float target[3], best = std::numeric_limits<float>::max();
+    unit_vector(latitude, longitude, target);
+    int place = -1;
+    search(first, last, 0, target, best, place);
+    return place < 0 ? nullptr : &places_[place];
 }
 
 std::vector<const Place*> Places::search(std::string_view text, std::size_t limit) const {
@@ -228,7 +289,9 @@ World::World(std::string map, std::string_view elevation) : map_(std::move(map))
         if (rest.size() < bytes || ring.points.empty()) throw std::runtime_error("harita dosyası eksik");
         std::memcpy(ring.points.data(), rest.data(), bytes);
         rest.remove_prefix(bytes);
-        bound(ring.points, ring.low, ring.high);
+        bound(ring.points.data(), ring.points.size(), ring.low, ring.high);
+        ring.detail.resize(ring.points.size());
+        find_detail(ring.points.data(), ring.points.size(), ring.detail.data());
     }
     elevation_.resize(std::size_t(kRows) * kColumns);
     if (elevation.size() != elevation_.size() * 2) throw std::runtime_error("rakım dosyası eksik");
@@ -263,21 +326,32 @@ double World::elevation(double latitude, double longitude) const {
 
 Borders::Borders(std::string_view data) {
     constexpr double kSteps = 5000;  // derece başına adım
-    lines_.resize(take<std::uint32_t>(data));
-    for (Line& line : lines_) {
-        int kind = take<std::uint8_t>(data);
-        std::size_t count = take<std::uint16_t>(data);
-        if (kind > int(Kind::Lake) || count < 2) throw std::runtime_error("sınır dosyası bozuk");
-        line.kind = Kind(kind);
-        line.points.reserve(count);
+    struct Whole {
+        int kind;
+        std::size_t first, count;
+    };
+    std::vector<Whole> wholes(take<std::uint32_t>(data));
+    points_.reserve(data.size() / 4);  // nokta başına en az dört bayt
+    for (Whole& whole : wholes) {
+        whole = {take<std::uint8_t>(data), points_.size(), take<std::uint16_t>(data)};
+        if (whole.kind >= kKinds || whole.count < 2) throw std::runtime_error("sınır dosyası bozuk");
         std::int32_t x = take<std::int32_t>(data), y = take<std::int32_t>(data);
-        line.points.push_back({float(x / kSteps), float(y / kSteps)});
-        while (line.points.size() < count) {
+        points_.push_back({float(x / kSteps), float(y / kSteps)});
+        for (std::size_t i = 1; i < whole.count; ++i) {
             x += take<std::int16_t>(data);
             y += take<std::int16_t>(data);
-            line.points.push_back({float(x / kSteps), float(y / kSteps)});
+            points_.push_back({float(x / kSteps), float(y / kSteps)});
         }
-        bound(line.points, line.low, line.high);
+    }
+    detail_.resize(points_.size());
+    for (const Whole& whole : wholes) {
+        find_detail(&points_[whole.first], whole.count, &detail_[whole.first]);
+        for (std::size_t at = 0; at + 1 < whole.count; at += kLongest - 1) {
+            Line line{&points_[whole.first + at], &detail_[whole.first + at], std::min(kLongest, whole.count - at), {}, {}};
+            bound(line.points, line.count, line.low, line.high);
+            detail_[whole.first + at + line.count - 1] = std::numeric_limits<float>::max();  // sonrakinin de ilk noktası
+            lines_[whole.kind].push_back(line);
+        }
     }
 }
 

@@ -17,6 +17,7 @@ constexpr int kNightWidth = 1024, kNightHeight = 512;
 constexpr double kMaximumScale = 800;  // sınır çizgileri daha ayrıntılı değil
 constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
 constexpr float kSnapPixels = 12, kDragPixels = 4;
+constexpr double kDetailPixels = 0.5;  // çizgilerde bundan küçük girinti çıkıntı atlanır
 constexpr ImU32 kLakeColor = IM_COL32(20, 40, 60, 90);
 constexpr std::size_t kMaximumLabels = 90;
 constexpr int kExaminedLabels = 4000;
@@ -251,78 +252,106 @@ void MapView::draw_texture(ImDrawList* list, unsigned texture) const {
     list->AddImage(ImTextureID(texture), origin_, end, ImVec2(u(origin_.x), v(origin_.y)), ImVec2(u(end.x), v(end.y)));
 }
 
-void MapView::draw_line(ImDrawList* list, const std::vector<World::Point>& points, World::Point low,
-                        World::Point high, ImU32 color, float width) const {
+void MapView::draw_line(ImDrawList* list, const Borders::Line& line, ImU32 color, float width) const {
     const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale;
     const double east = west + size_.x / view_.scale;
     const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;
     const double south = north - size_.y / view_.scale;
+    const World::Point &low = line.low, &high = line.high;
     if (low.latitude > north || high.latitude < south) return;
     if (std::max(high.latitude - low.latitude, high.longitude - low.longitude) * view_.scale < 1.5) return;
+    const float detail = float(kDetailPixels / view_.scale);
     for (double shift = std::ceil((west - high.longitude) / 360) * 360; low.longitude + shift <= east; shift += 360) {
-        ImVec2 last(-1e6f, -1e6f);
-        for (const World::Point& p : points) {
-            ImVec2 point(middle_.x + float((p.longitude + shift - view_.longitude) * view_.scale),
-                         middle_.y - float((p.latitude - view_.latitude) * view_.scale));
-            bool near = std::fabs(point.x - last.x) + std::fabs(point.y - last.y) < 1.5f;
-            if (near && &p != &points.back()) continue;  // uç kalır ki çizgiler birleşsin
-            last = point;
+        for (std::size_t i = 0; i < line.count; ++i) {
+            if (line.detail[i] < detail) continue;
+            const World::Point& p = line.points[i];
             // Tarih çizgisi ve kutup boyunca giden kapanış kenarları sınır değildir.
             bool edge = std::fabs(p.longitude) > 179.99f || p.latitude < -89.9f;
             if (edge) list->PathStroke(color, 0, width);
-            else list->PathLineTo(point);
+            else list->PathLineTo(ImVec2(middle_.x + float((p.longitude + shift - view_.longitude) * view_.scale),
+                                         middle_.y - float((p.latitude - view_.latitude) * view_.scale)));
         }
         list->PathStroke(color, 0, width);
     }
 }
 
-// Kıyı çizgilerinin içini ekranın piksel satırlarıyla doldurur; göller dışarıda kalır.
-void MapView::draw_ground(ImDrawList* list) const {
+// Çizgilerin, her piksel satırını kestiği boylamlar; soldan sağa, çift sayıda.
+void MapView::cut_rows(Borders::Kind kind, std::vector<std::vector<float>>& rows) const {
     const int height = int(size_.y);
-    std::vector<std::vector<float>> coast(height), lakes(height);
     const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;  // en üst satır
-    auto cut = [&](const std::vector<World::Point>& points, World::Point low, World::Point high,
-                   std::vector<std::vector<float>>& rows) {
-        if (low.latitude > north || high.latitude < north - height / view_.scale) return;
-        for (std::size_t i = 1; i < points.size(); ++i) {
-            const World::Point *a = &points[i - 1], *b = &points[i];
+    const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale, east = west + size_.x / view_.scale;
+    // Ekranın solunda kalan çizgilerin yeri değil, yalnız tek mi çift mi kestiği önemlidir;
+    // sağda kalanlar hiç önemli değildir. Tarih çizgisi görünüyorsa hepsi gerekir.
+    const bool whole = west < -180 || east > 180;
+    const float detail = float(kDetailPixels / view_.scale);  // çizilen kıyıyla aynı noktalar
+    rows.resize(height);  // bellek kareler arasında yeniden kullanılır
+    for (auto& row : rows) row.clear();
+    std::vector<char> inside(height, 0);
+    for (const Borders::Line& line : borders_.lines(kind)) {
+        if (line.low.latitude > north || line.high.latitude < north - height / view_.scale) continue;
+        if (!whole && line.low.longitude > east) continue;
+        const bool left = !whole && line.high.longitude < west;
+        auto cut = [&](const World::Point* a, const World::Point* b) {
             if (a->latitude < b->latitude) std::swap(a, b);
             int first = int(std::max(0.0, std::ceil((north - a->latitude) * view_.scale - 0.5)));
             int last = int(std::min<double>(height, std::ceil((north - b->latitude) * view_.scale - 0.5)));
-            for (int row = first; row < last; ++row) {
-                double t = (a->latitude - (north - (row + 0.5) / view_.scale)) / (a->latitude - b->latitude);
-                rows[row].push_back(float(a->longitude + (b->longitude - a->longitude) * t));
+            if (first >= last) return;
+            if (left) {
+                for (int row = first; row < last; ++row) inside[row] ^= 1;
+                return;
             }
-        }
-    };
-    for (const Borders::Line& line : borders_.lines()) {
-        if (line.kind == Borders::Kind::Coast) cut(line.points, line.low, line.high, coast);
-        if (line.kind == Borders::Kind::Lake) cut(line.points, line.low, line.high, lakes);
-    }
-
-    const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale;
-    const double east = west + size_.x / view_.scale;
-    list->PushTextureID(ImTextureID(ground_));
-    for (int row = 0; row < height; ++row) {
-        std::sort(coast[row].begin(), coast[row].end());
-        std::sort(lakes[row].begin(), lakes[row].end());
-        const float v = float((90 - north + (row + 0.5) / view_.scale) / 180), y = origin_.y + row;
-        auto span = [&](double from, double to) {
-            for (double shift = std::ceil((west - to) / 360) * 360; from + shift <= east; shift += 360) {
-                double left = std::max(from + shift, west), right = std::min(to + shift, east);
-                if (left >= right) continue;
-                list->AddImage(ImTextureID(ground_), ImVec2(origin_.x + float((left - west) * view_.scale), y),
-                               ImVec2(origin_.x + float((right - west) * view_.scale), y + 1),
-                               ImVec2(float((left + 180) / 360), v), ImVec2(float((right + 180) / 360), v));
-            }
+            const double step = (b->longitude - a->longitude) / ((a->latitude - b->latitude) * view_.scale);
+            double longitude = a->longitude + step * ((a->latitude - north) * view_.scale + first + 0.5);
+            for (int row = first; row < last; ++row, longitude += step) rows[row].push_back(float(longitude));
         };
-        for (std::size_t i = 0; i + 1 < coast[row].size(); i += 2) {
-            float from = coast[row][i];
-            const float to = coast[row][i + 1];
-            for (std::size_t j = 0; j + 1 < lakes[row].size() && from < to; j += 2) {
-                if (lakes[row][j + 1] <= from || lakes[row][j] >= to) continue;
-                if (lakes[row][j] > from) span(from, lakes[row][j]);
-                from = lakes[row][j + 1];
+        if (left) {  // yalnız iki uç yeter: aradaki gidiş dönüşler birbirini götürür
+            cut(&line.points[0], &line.points[line.count - 1]);
+            continue;
+        }
+        const World::Point* previous = line.points;
+        for (std::size_t i = 1; i < line.count; ++i) {
+            if (line.detail[i] < detail) continue;
+            cut(previous, &line.points[i]);
+            previous = &line.points[i];
+        }
+    }
+    for (int row = 0; row < height; ++row) {
+        if (inside[row]) rows[row].push_back(-1000);
+        std::sort(rows[row].begin(), rows[row].end());
+        if (rows[row].size() % 2) rows[row].push_back(1000);
+    }
+}
+
+// Kıyı çizgilerinin içini ekranın piksel satırlarıyla doldurur; göller dışarıda kalır.
+void MapView::draw_ground(ImDrawList* list) {
+    cut_rows(Borders::Kind::Coast, coast_cuts_);
+    cut_rows(Borders::Kind::Lake, lake_cuts_);
+    const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;
+    const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale, east = west + size_.x / view_.scale;
+    const bool whole = west < -180 || east > 180;
+    list->PushTextureID(ImTextureID(ground_));
+    for (int row = 0; row < int(size_.y); ++row) {
+        const std::vector<float>&coast = coast_cuts_[row], &lakes = lake_cuts_[row];
+        const float v = float((90 - north + (row + 0.5) / view_.scale) / 180), y = origin_.y + row;
+        auto draw = [&](double left, double right) {
+            left = std::max(left, west), right = std::min(right, east);
+            if (left >= right) return;
+            list->PrimReserve(6, 4);
+            list->PrimRectUV(ImVec2(origin_.x + float((left - west) * view_.scale), y),
+                             ImVec2(origin_.x + float((right - west) * view_.scale), y + 1),
+                             ImVec2(float((left + 180) / 360), v), ImVec2(float((right + 180) / 360), v), IM_COL32_WHITE);
+        };
+        auto span = [&](double from, double to) {
+            if (!whole) return draw(from, to);
+            for (double shift = std::ceil((west - to) / 360) * 360; from + shift <= east; shift += 360) draw(from + shift, to + shift);
+        };
+        for (std::size_t i = 0; i + 1 < coast.size(); i += 2) {
+            float from = coast[i];
+            const float to = coast[i + 1];
+            for (std::size_t j = 0; j + 1 < lakes.size() && from < to; j += 2) {
+                if (lakes[j + 1] <= from || lakes[j] >= to) continue;
+                if (lakes[j] > from) span(from, lakes[j]);
+                from = lakes[j + 1];
             }
             if (from < to) span(from, to);
         }
@@ -330,13 +359,13 @@ void MapView::draw_ground(ImDrawList* list) const {
     list->PopTextureID();
 }
 
-void MapView::draw_land(ImDrawList* list) const {
+void MapView::draw_land(ImDrawList* list) {
     const bool close = view_.scale > kProvinceScale;
     draw_texture(list, close ? water_ : world_texture_);
     if (!close) {
         for (const World::Ring& ring : world_.rings()) {
             ImU32 color = ring.country == World::kLake ? kLakeColor : IM_COL32(16, 24, 34, view_.scale > 12 ? 170 : 120);
-            draw_line(list, ring.points, ring.low, ring.high, color, view_.scale > 12 ? 1.4f : 1.0f);
+            draw_line(list, {ring.points.data(), ring.detail.data(), ring.points.size(), ring.low, ring.high}, color, 1);
         }
         return;
     }
@@ -347,16 +376,14 @@ void MapView::draw_land(ImDrawList* list) const {
         Borders::Kind kind;
         ImU32 color;
         float width;
-    } layers[] = {{Borders::Kind::Lake, kLakeColor, 1.2f},
-                  {Borders::Kind::District, IM_COL32(16, 24, 34, alpha(kDistrictScale, 130)), 1.0f},
-                  {Borders::Kind::Province, IM_COL32(12, 18, 28, alpha(kProvinceScale, 210)), 1.6f},
-                  {Borders::Kind::Coast, IM_COL32(16, 24, 34, 170), 1.4f},
-                  {Borders::Kind::Country, IM_COL32(12, 16, 24, 230), 2.4f}};
+    } layers[] = {{Borders::Kind::Lake, kLakeColor, 1},  // tam sayı kalınlık, ImGui'de iki kat ucuzdur
+                  {Borders::Kind::District, IM_COL32(16, 24, 34, alpha(kDistrictScale, 130)), 1},
+                  {Borders::Kind::Province, IM_COL32(12, 18, 28, alpha(kProvinceScale, 160)), 2},
+                  {Borders::Kind::Coast, IM_COL32(16, 24, 34, 200), 1},
+                  {Borders::Kind::Country, IM_COL32(12, 16, 24, 230), 3}};
     for (const auto& layer : layers) {
         if (!(layer.color >> IM_COL32_A_SHIFT)) continue;
-        for (const Borders::Line& line : borders_.lines()) {
-            if (line.kind == layer.kind) draw_line(list, line.points, line.low, line.high, layer.color, layer.width);
-        }
+        for (const Borders::Line& line : borders_.lines(layer.kind)) draw_line(list, line, layer.color, layer.width);
     }
 }
 

@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
+#include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -101,7 +103,7 @@ struct Now {
     HijriMonth month;
     double last_new_moon, next[4];  // sonraki yeni ay, ilk dördün, dolunay, son dördün
 } now;
-constexpr double kPathStep = 900, kMarkStep = 3 * 3600;
+constexpr double kPathStep = 1800, kMarkStep = 3 * 3600;
 
 void use_time_zone() {
     setenv("TZ", spot.zone.c_str(), 1);
@@ -237,12 +239,40 @@ void calculate_day(Date date) {
     day.date = date;
     day.offset = double(noon.tm_gmtoff);
     day.start = unix_time(date) - day.offset;
-    day.sun = sun_events(date, spot.location, day.offset);
-    day.moon = moon_events(date, spot.location, day.offset);
-    day.solar = solar_prayer_times(date, spot.location, spot.country, day.offset);
+    // Birbirinden bağımsız ve onar milisaniyelik hesaplar; tıklama beklemesin.
+    auto sun = std::async(std::launch::async, [&] { return sun_events(date, spot.location, day.offset); });
+    auto moon = std::async(std::launch::async, [&] { return moon_events(date, spot.location, day.offset); });
+    auto solar = std::async(std::launch::async, [&] { return solar_prayer_times(date, spot.location, spot.country, day.offset); });
     day.diyanet = calendar->times(date, day.offset);
     day.tomorrow = calendar->times(utc_date(unix_time(date) + kDay), day.offset);
     day.yesterday = calendar->times(utc_date(unix_time(date) - kDay), day.offset);
+    day.sun = sun.get(), day.moon = moon.get(), day.solar = solar.get();
+}
+
+// Tepe noktaları pahalıdır (0,07 ms). Yollar sabit aralıklı anlardan çizilir ki zaman
+// ilerleyince yalnız yeni gelen birkaç an hesaplansın.
+struct Overhead {
+    Location sun, moon;
+};
+Overhead overhead(double time) {
+    static std::map<double, Overhead> known;
+    auto found = known.find(time);
+    if (found != known.end()) return found->second;
+    if (known.size() > 5000) known.clear();
+    return known[time] = {subsolar_point(time), sublunar_point(time)};
+}
+
+// Evreler, aralarından biri geçilene dek aynı kalır.
+void calculate_phases(double time) {
+    static double from = 0, to = 0;
+    if (time >= from && time < to) return;
+    now.last_new_moon = previous_moon_phase(time, 0);
+    from = now.last_new_moon;
+    for (int i = 0; i < 4; ++i) {
+        if (i > 0) from = std::max(from, previous_moon_phase(time, i * 90));
+        now.next[i] = next_moon_phase(time, i * 90);
+        to = i > 0 ? std::min(to, now.next[i]) : now.next[i];
+    }
 }
 
 void calculate_now() {
@@ -253,13 +283,13 @@ void calculate_now() {
     now.phase = moon_phase(time);
     now.subsolar = subsolar_point(time);
     now.sublunar = sublunar_point(time);
-    now.sun_path.clear(), now.moon_path.clear(), now.marks.clear();
-    for (double t = 0; t <= kDay; t += kPathStep) {
-        now.sun_path.push_back(subsolar_point(time + t));
-        now.moon_path.push_back(sublunar_point(time + t));
+    now.sun_path = {now.subsolar}, now.moon_path = {now.sublunar}, now.marks.clear();
+    for (double t = (std::floor(time / kPathStep) + 1) * kPathStep; t < time + kDay; t += kPathStep) {
+        now.sun_path.push_back(overhead(t).sun);
+        now.moon_path.push_back(overhead(t).moon);
     }
     for (double t = (std::floor((time + day.offset) / kMarkStep) + 1) * kMarkStep - day.offset; t < time + kDay; t += kMarkStep) {
-        now.marks.push_back({t, subsolar_point(t), sublunar_point(t)});
+        now.marks.push_back({t, overhead(t).sun, overhead(t).moon});
     }
     // Ay başı hesabı pahalıdır; yalnız gün değişince yapılır.
     static std::optional<double> last;
@@ -269,8 +299,7 @@ void calculate_now() {
         now.hijri = hijri_date(date);
         now.month = hijri_month(now.hijri.year, now.hijri.month);
     }
-    now.last_new_moon = previous_moon_phase(time, 0);
-    for (int i = 0; i < 4; ++i) now.next[i] = next_moon_phase(time, i * 90);
+    calculate_phases(time);
 }
 
 void update() {
@@ -791,7 +820,8 @@ void run(GLFWwindow* window) {
         } else {
             double before = glfwGetTime();
             glfwWaitEventsTimeout(kIdle);
-            if (glfwGetTime() - before < 0.9 * kIdle) busy = 5;
+            // Olay, sürenin tam sonunda da gelmiş olabilir; o zaman da birkaç kare çizilir.
+            busy = glfwGetTime() - before < 0.9 * kIdle ? 5 : 2;
         }
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();

@@ -25,7 +25,7 @@ public:
     // örtmediği alandır. Tıklama varsa döner.
     std::optional<Click> update(ImVec2 center_min, ImVec2 center_max);
 
-    void draw_land(ImDrawList* list) const;
+    void draw_land(ImDrawList* list);
     void draw_night(ImDrawList* list, const vakit::Location& subsolar);
     void draw_labels(ImDrawList* list, ImFont* font);
     // Yer üstünde ilerleyen bir noktanın yolu; ileriye doğru soluklaşır.
@@ -50,9 +50,9 @@ private:
 
     void clamp(View& view) const;
     void draw_texture(ImDrawList* list, unsigned texture) const;
-    void draw_ground(ImDrawList* list) const;
-    void draw_line(ImDrawList* list, const std::vector<vakit::World::Point>& points, vakit::World::Point low,
-                   vakit::World::Point high, ImU32 color, float width) const;
+    void draw_ground(ImDrawList* list);
+    void cut_rows(vakit::Borders::Kind kind, std::vector<std::vector<float>>& rows) const;
+    void draw_line(ImDrawList* list, const vakit::Borders::Line& line, ImU32 color, float width) const;
     void find_labels(ImFont* font);
 
     const vakit::Places& places_;
@@ -63,5 +63,6 @@ private:
     ImVec2 origin_, size_, middle_, area_;  // pencere ve görünen alan
     bool whole_world_ = true, hovered_ = false;
     std::vector<Label> labels_;
+    std::vector<std::vector<float>> coast_cuts_, lake_cuts_;  // satır başına kesişim boylamları
     double night_latitude_ = 1e9, night_longitude_ = 1e9;
 };
