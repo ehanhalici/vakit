@@ -68,6 +68,8 @@ enum class Side { Morning, Evening };
 
 // Verilen tarihin 00:00 UTC anı.
 double unix_time(Date date);
+// Verilen anın UTC tarihi.
+Date utc_date(double time);
 
 SunEphemeris sun_ephemeris(double time, const EarthOrientation& earth = {});
 SunPosition sun_position(double time, const Location& location,

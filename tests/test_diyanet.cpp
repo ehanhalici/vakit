@@ -46,7 +46,7 @@ struct Entry {
 
 struct PlaceResult {
     std::map<std::string, Tally> by_year;
-    Tally by_prayer[6], all, fitted, astronomical, old_yatsi;
+    Tally by_prayer[6], all, fitted, old_yatsi;
     int unpublished = 0, wrong_zone_days = 0;
     double shift_km = 0;
 };
@@ -131,11 +131,9 @@ Location fit(Location location, const std::string& country, const std::vector<En
 PlaceResult compare(const Row& place, const std::vector<const Row*>& rows) {
     Location location{number(place, "latitude"), number(place, "longitude")};
     const std::string& country = place.at("code");
-    const bool low = std::fabs(location.latitude) < 44.5;
     auto entries = parse(rows);
     PrayerCalendar calendar(location, country);
     PrayerCalendar by_latitude(location, "");  // ülke kuralı olmadan
-    PrayerCalendar astronomical(location, country, Method::Astronomical);
     PlaceResult result;
     Location best = fit(location, country, entries);
     PrayerCalendar fitted(best, country);
@@ -154,8 +152,6 @@ PlaceResult compare(const Row& place, const std::vector<const Row*>& rows) {
             continue;
         }
         auto other = i % 2 == 0 ? fitted.times(entry.date, entry.offset) : std::nullopt;
-        // Olay anı kipi daha yavaş; karşılaştırma için 5 günde bir yeterli.
-        auto precise = low && i % 5 == 0 ? astronomical.times(entry.date, entry.offset) : std::nullopt;
         for (int p = 0; p < 6; ++p) {
             if (unpublished(location, entry, p)) {
                 ++result.unpublished;
@@ -173,7 +169,6 @@ PlaceResult compare(const Row& place, const std::vector<const Row*>& rows) {
             result.by_year[std::to_string(entry.date.year)].add(error);
             result.all.add(error);
             if (other) result.fitted.add(minutes(difference(*other, entry, p)));
-            if (precise) result.astronomical.add(minutes(difference(*precise, entry, p)));
         }
     }
     return result;
@@ -216,7 +211,6 @@ int main(int argc, char**) {
         std::string zone = estimated ? "takdir bölgesi" : "44,5° altı";
         summary[zone + ", GeoNames koordinatı"].add(result.all);
         summary[zone + ", uydurulmuş koordinat"].add(result.fitted);
-        if (!estimated) summary[zone + ", astronomik kip"].add(result.astronomical);
         old_yatsi.add(result.old_yatsi);
         unpublished += result.unpublished;
         wrong_zone_days += result.wrong_zone_days;

@@ -2,19 +2,11 @@
 
 #include <cmath>
 
-#include "sofa.h"
+#include "internal.hpp"
 #include "sofam.h"
 
 namespace vakit {
-namespace {
-
-constexpr double kUnixEpochJd = 2440587.5;
-constexpr double kLightTimePerAu = 499.004784 / DAYSEC;  // gün
-
-// SOFA'nın iki parçalı UTC tarihi.
-struct Jd {
-    double day, fraction;
-};
+namespace internal {
 
 Jd to_jd(double time) {
     double day = std::floor(time / DAYSEC), seconds = time - day * DAYSEC;
@@ -41,32 +33,68 @@ double wrap_degrees(double angle) {  // (-180, 180]
     return iauAnpm(angle * DD2R) * DR2D;
 }
 
-// Güneşin CIRS yönü: ışık süresi, aberasyon ve presesyon-nutasyon dahil.
-// Gözlemcinin yeri (yer merkezi veya yüzey) astrom içindedir. Dönüş: uzaklık (au).
-double sun_cirs(Jd tt, const iauASTROM& astrom, double* ra, double* dec) {
-    double heliocentric[2][3], barycentric[2][3];
-    iauEpv00(tt.day, tt.fraction, heliocentric, barycentric);
+Direction apparent_direction(const double barycentric[2][3], const iauASTROM& astrom) {
+    constexpr double kLightTimePerAu = 499.004784 / DAYSEC;  // gün
+    auto position = const_cast<double*>(barycentric[0]);
+    auto velocity = const_cast<double*>(barycentric[1]);
+    double vector[3];
+    iauPmp(position, const_cast<double*>(astrom.eb), vector);
+    double light_time = iauPm(vector) * kLightTimePerAu;
+    iauPpsp(vector, -light_time, velocity, vector);
 
-    double sun[2][3], direction[3], distance;
-    iauPvmpv(barycentric, heliocentric, sun);
-    iauPmp(sun[0], const_cast<double*>(astrom.eb), direction);
-    double light_time = iauPm(direction) * kLightTimePerAu;
-    iauPpsp(direction, -light_time, sun[1], direction);
-    iauPn(direction, &distance, direction);
-
-    double proper[3], cirs[3];
-    iauAb(direction, const_cast<double*>(astrom.v), astrom.em, astrom.bm1, proper);
-    iauRxp(const_cast<double(*)[3]>(astrom.bpn), proper, cirs);
-    iauC2s(cirs, ra, dec);
-    return distance;
+    Direction result;
+    double geometric[3];
+    iauPn(vector, &result.distance_au, geometric);
+    iauAb(geometric, const_cast<double*>(astrom.v), astrom.em, astrom.bm1, result.unit);
+    return result;
 }
 
-}  // namespace
+void to_cirs(const Direction& direction, const iauASTROM& astrom, double* ra, double* dec) {
+    double cirs[3];
+    iauRxp(const_cast<double(*)[3]>(astrom.bpn), const_cast<double*>(direction.unit), cirs);
+    iauC2s(cirs, ra, dec);
+}
+
+Direction sun_direction(Jd tt, const iauASTROM& astrom) {
+    double heliocentric[2][3], barycentric[2][3], sun[2][3];
+    iauEpv00(tt.day, tt.fraction, heliocentric, barycentric);
+    iauPvmpv(barycentric, heliocentric, sun);
+    return apparent_direction(sun, astrom);
+}
+
+iauASTROM observer(Jd utc, const Location& location, const EarthOrientation& earth) {
+    iauASTROM astrom;
+    double equation_of_origins;
+    // Basınç 0: SOFA kırılma uygulamasın, geometrik yükseklik gelsin.
+    iauApco13(utc.day, utc.fraction, earth.dut1, location.longitude * DD2R,
+              location.latitude * DD2R, location.elevation, earth.polar_x * DAS2R,
+              earth.polar_y * DAS2R, 0, 0, 0, 0.55, &astrom, &equation_of_origins);
+    return astrom;
+}
+
+Horizontal to_horizontal(const Direction& direction, iauASTROM astrom) {
+    double ra, dec, azimuth, zenith, hour_angle, observed_dec, observed_ra;
+    to_cirs(direction, astrom, &ra, &dec);
+    iauAtioq(ra, dec, &astrom, &azimuth, &zenith, &hour_angle, &observed_dec, &observed_ra);
+    return {90 - zenith * DR2D, iauAnp(azimuth) * DR2D, wrap_degrees(hour_angle * DR2D)};
+}
+
+}  // namespace internal
+
+using namespace internal;
 
 double unix_time(Date date) {
     double epoch, mjd;
     iauCal2jd(date.year, date.month, date.day, &epoch, &mjd);
     return (epoch - kUnixEpochJd + mjd) * DAYSEC;
+}
+
+Date utc_date(double time) {
+    Date date;
+    double fraction;
+    iauJd2cal(kUnixEpochJd, std::floor(time / DAYSEC), &date.year, &date.month, &date.day,
+              &fraction);
+    return date;
 }
 
 SunEphemeris sun_ephemeris(double time, const EarthOrientation& earth) {
@@ -76,31 +104,22 @@ SunEphemeris sun_ephemeris(double time, const EarthOrientation& earth) {
     iauASTROM astrom;
     double equation_of_origins, ra, dec;
     iauApci13(tt.day, tt.fraction, &astrom, &equation_of_origins);
-    double distance = sun_cirs(tt, astrom, &ra, &dec);
+    Direction sun = sun_direction(tt, astrom);
+    to_cirs(sun, astrom, &ra, &dec);
 
     double greenwich_hour_angle = iauEra00(ut1.day, ut1.fraction) - ra;
     double mean_hour_angle = (ut1.fraction + (ut1.day - utc.day) - 0.5) * D2PI;
-    return {iauAnp(ra - equation_of_origins) * DR2D, dec * DR2D, distance,
+    return {iauAnp(ra - equation_of_origins) * DR2D, dec * DR2D, sun.distance_au,
             iauAnpm(greenwich_hour_angle - mean_hour_angle) / D2PI * DAYSEC};
 }
 
 SunPosition sun_position(double time, const Location& location,
                          const Atmosphere& atmosphere, const EarthOrientation& earth) {
     Jd utc = to_jd(time);
-    iauASTROM astrom;
-    double equation_of_origins, ra, dec;
-    // Basınç 0: SOFA kırılma uygulamasın, geometrik yükseklik gelsin.
-    iauApco13(utc.day, utc.fraction, earth.dut1, location.longitude * DD2R,
-              location.latitude * DD2R, location.elevation, earth.polar_x * DAS2R,
-              earth.polar_y * DAS2R, 0, 0, 0, 0.55, &astrom, &equation_of_origins);
-    sun_cirs(utc_to_tt(utc), astrom, &ra, &dec);
-
-    double azimuth, zenith, hour_angle, observed_dec, observed_ra;
-    iauAtioq(ra, dec, &astrom, &azimuth, &zenith, &hour_angle, &observed_dec,
-             &observed_ra);
-    double altitude = 90 - zenith * DR2D;
-    return {altitude, altitude + refraction(altitude, atmosphere),
-            iauAnp(azimuth) * DR2D, wrap_degrees(hour_angle * DR2D)};
+    iauASTROM astrom = observer(utc, location, earth);
+    Horizontal sun = to_horizontal(sun_direction(utc_to_tt(utc), astrom), astrom);
+    return {sun.altitude, sun.altitude + refraction(sun.altitude, atmosphere), sun.azimuth,
+            sun.hour_angle};
 }
 
 double refraction(double altitude, const Atmosphere& atmosphere) {

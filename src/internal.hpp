@@ -1,0 +1,41 @@
+// sun.cpp ve moon.cpp'nin ortak zaman ölçeği ve indirgeme adımları. Dışa açık değildir.
+#pragma once
+
+#include "sofa.h"
+#include "sun.hpp"
+
+namespace vakit::internal {
+
+constexpr double kUnixEpochJd = 2440587.5;
+
+struct Jd {  // SOFA'nın iki parçalı tarihi
+    double day, fraction;
+};
+
+Jd to_jd(double time);  // UTC
+Jd utc_to_tt(Jd utc);
+double wrap_degrees(double angle);  // (-180, 180]
+
+struct Direction {
+    double unit[3];  // GCRS eksenlerinde, ışık süresi ve aberasyon dahil
+    double distance_au;
+};
+
+// Güneş sistemi merkezine göre konumu ve hızı verilen cismin, astrom'daki
+// gözlemciden (yer merkezi veya yüzey) görünen doğrultusu.
+Direction apparent_direction(const double barycentric[2][3], const iauASTROM& astrom);
+
+// GCRS doğrultusunun CIRS sağ açıklığı ve dik açıklığı, radyan.
+void to_cirs(const Direction& direction, const iauASTROM& astrom, double* ra, double* dec);
+
+Direction sun_direction(Jd tt, const iauASTROM& astrom);
+
+// Yüzeydeki gözlemci için astrom; kırılma uygulanmaz.
+iauASTROM observer(Jd utc, const Location& location, const EarthOrientation& earth);
+
+struct Horizontal {  // derece
+    double altitude, azimuth, hour_angle;
+};
+Horizontal to_horizontal(const Direction& direction, iauASTROM astrom);
+
+}  // namespace vakit::internal

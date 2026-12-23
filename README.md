@@ -1,16 +1,20 @@
 # Vakit
 
-Sun position, sunrise, sunset and Diyanet (Turkey) prayer times for any place on Earth. The calculation is a small C++17 library built on the official IAU SOFA routines. It does not depend on the graphical interface, a Dear ImGui window that shows the results.
+Sun and Moon positions, rise and set times, Moon phases, and the Diyanet (Turkey) prayer times and Hijri calendar for any place on Earth. The calculation is a small C++17 library built on the official IAU SOFA routines and JPL data. It does not depend on the graphical interface, a Dear ImGui window that shows the results.
 
 ## Features
 
 * **Sun position:** altitude, azimuth and hour angle for an observer on the ground, including light time, aberration, precession, nutation, parallax and optional refraction.
 * **Sun events:** sunrise, sunset and solar noon for a local date, using the standard -50' horizon. Polar day and polar night are reported as such instead of returning a made-up time.
-* **Prayer times:** imsak, güneş, öğle, ikindi, akşam and yatsı by the current Diyanet method, including the estimation (takdir) rule for high latitudes.
+* **Moon:** topocentric position, rise, transit and set, phase, illumination, age, and the times of new moon, quarters and full moon.
+* **Prayer times, in two layers:** the moments when each sign really occurs in the sky (`solar_prayer_times`), and the calendar Diyanet derives from them (`PrayerCalendar`), including the estimation (takdir) rule for high latitudes. The interface shows the difference.
+* **Hijri calendar:** the date by the current Diyanet rule, with the conjunction and the first possible sighting of the crescent for each month.
 
 ## Library
 
 ```cpp
+#include "hijri.hpp"
+#include "moon.hpp"
 #include "prayer.hpp"
 using namespace vakit;
 
@@ -21,9 +25,14 @@ double utc_offset = 3 * 3600;                         // seconds
 SunEvents sun = sun_events(date, istanbul, utc_offset);
 PrayerCalendar calendar(istanbul, "TR");              // ISO country code
 auto times = calendar.times(date, utc_offset);        // empty if undefined (polar night near the pole)
+SolarPrayerTimes sky = solar_prayer_times(date, istanbul, "TR", utc_offset);  // no margins or rounding
+
+MoonPosition moon = moon_position(sun.sunset.time, istanbul);
+MoonPhase phase = moon_phase(sun.sunset.time);
+HijriDate hijri = hijri_date(date);
 ```
 
-All times are Unix seconds (UTC). `make lib` produces `build/libvakit.a`; add `src/` to the include path. See [src/sun.hpp](src/sun.hpp) and [src/prayer.hpp](src/prayer.hpp).
+All times are Unix seconds (UTC). `make lib` produces `build/libvakit.a`; add `src/` to the include path. See [src/sun.hpp](src/sun.hpp), [src/moon.hpp](src/moon.hpp), [src/prayer.hpp](src/prayer.hpp) and [src/hijri.hpp](src/hijri.hpp).
 
 ## Prayer time method
 
@@ -42,7 +51,17 @@ The angles, margins and high-latitude rule come from the [published criteria](ht
 * Yatsı uses -16° north of 44.5°, and also in the whole of every country in this list: BA, CA, CN, FR, HR, IT, KZ, MN, RO, RS, RU, US.
 * The start, end and smoothing of the high-latitude estimation period.
 
-`Method::DiyanetCalendar` (default) reproduces the published calendar. `Method::Astronomical` keeps the same angles and margins but uses the Sun's position at the moment of each prayer, without rounding.
+## Hijri month method
+
+Diyanet [states](https://vakithesaplama.diyanet.gov.tr/haritalar.php) the criteria of the 1978 Istanbul conference: at least 8° between Moon and Sun after conjunction, and the Moon at least 5° high at sunset. A crescent that can be seen anywhere on Earth counts for everyone. Sighting means [after sunset](https://vakithesaplama.diyanet.gov.tr/hicri_farki.php), so the classical question of a crescent seen by day, before or after noon, does not arise.
+
+These details were inferred from the published calendars and maps:
+
+* The first sighting is the moment the geocentric angle reaches 8°. The month starts on the day after its UTC date.
+* If that moment is past midnight UTC but the crescent can still be seen that evening on the American mainland (5° including refraction), the month starts one day earlier, provided that the conjunction came before dawn in New Zealand.
+* Two months of the official calendar do not follow this rule: Zilkade 1444 (May 2023) and Zilhicce 1453 (March 2032). They are listed as exceptions in [src/hijri.cpp](src/hijri.cpp).
+
+The Hijri date is given to the whole civil day, as in Diyanet's tables. Religiously the day begins at akşam, so the next date applies from then on.
 
 ## Accuracy
 
@@ -50,6 +69,12 @@ The angles, margins and high-latitude rule come from the [published criteria](ht
 |---|---|
 | NASA JPL Horizons, 640 positions | altitude within 0.43", azimuth within 1.12" (above 1" only at latitude 89.5°) |
 | USNO, 293 events | within 31.2 s; USNO rounds to the minute, which alone accounts for 30 s |
+| JPL Horizons, Moon, 640 positions | altitude within 0.47", azimuth within 1.14" (above 1" only at latitude 89.5°) |
+| JPL Horizons, Moon from 1900 to 2100, 400 moments | angle to the Sun within 0.20", distance within 0.1 km |
+| USNO, 172 Moon rise, transit and set times | within 30.4 s, again mostly rounding |
+| Diyanet month starts, 2022 to 2035 | all 174 identical, 2 of them through the exception list |
+| Diyanet daily Hijri dates, 2021 to 2027 | all 1,635 days identical |
+| Diyanet crescent maps, 45 months | conjunction and first sighting within 1 minute |
 | Diyanet, below 44.5° latitude, 137,051 times | 94.4% identical, 100% within 1 minute |
 | Diyanet, above 44.5° latitude, 121,386 times | 92.1% identical, 99.0% within 1 minute |
 
@@ -59,6 +84,10 @@ The Diyanet data covers 131 places in 50 countries, 2021 to 2027. Diyanet does n
 
 Known limits:
 
+* Outside 1900-2100 the Moon has no JPL correction and is off by up to about 20". Before 1960 the UTC time scale itself is uncertain by up to about half a minute.
+* Published USNO phase times drift from these by up to 14 s towards 2030, in the same direction for every phase. This looks like a different forecast of the Earth's rotation.
+* One archived Diyanet page gives wrong Hijri dates for 18 days of 2024; the date shown by the other pages is used there.
+* Diyanet did not always apply the current month rule before 2016. Of 15 maps read from those years, one month start differs.
 * The worldwide comparison rests on the 2027 table (79 places, plus the last days of 2026). Diyanet only serves the current table; older ones come from the Wayback Machine and cover fewer places: 8 in 2021, 43 in 2022 (38 of them in Turkey), 12 in 2023, 16 in 2024 and 14 in 2025. The 2021-2023 copies hold one to three months each.
 * Above 44.5° only the rule in use since 2023 is implemented. The -16° yatsı in the countries above is also newer than May 2022, when Toronto still used -17°.
 * Near the latitude where the Sun just reaches -18° in summer, a kilometre can move the last day with a real imsak. Imsak and yatsı then differ by several minutes (up to 4 in Stuttgart and Deggendorf, 12 in Lillestrøm and Yakutsk).
@@ -105,7 +134,7 @@ make
 The library and its tests need neither GLFW nor OpenGL, and run offline against the reference data in `tests/data/`:
 
 ```bash
-make test
+make -j5 test
 ```
 
 To print the Diyanet comparison place by place, run `build/test_diyanet all`. The reference data can be downloaded again with the scripts in `tools/`.

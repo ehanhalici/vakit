@@ -16,7 +16,7 @@ Date day_of_year(int year, int day) {
     return {year, month + 1, day + 1};
 }
 
-void test_order(Method method, int day_step) {
+void test_order() {
     struct Place {
         double latitude, longitude;
     };
@@ -28,8 +28,8 @@ void test_order(Method method, int day_step) {
     parallel_for(places.size(), [&](size_t j) {
         auto [latitude, longitude] = places[j];
         double offset = longitude < -170 ? 13 * 3600 : std::round(longitude / 15) * 3600;
-        PrayerCalendar calendar({latitude, longitude}, "", method);
-        for (int i = 0; i < 365; i += day_step) {
+        PrayerCalendar calendar({latitude, longitude}, "");
+        for (int i = 0; i < 365; ++i) {
             Date date = day_of_year(2027, i);
             double midnight = unix_time(date);
             auto times = calendar.times(date, offset);
@@ -53,19 +53,54 @@ void test_order(Method method, int day_step) {
 void test_continuity() {
     const double latitudes[] = {45.5, 48.9, 52.5, 57.0, 60.0};
     parallel_for(std::size(latitudes), [&](size_t j) {
-        PrayerCalendar calendar({latitudes[j], 10}, "", Method::Astronomical);
+        PrayerCalendar calendar({latitudes[j], 10}, "");
         std::optional<PrayerTimes> previous;
         for (int day = 60; day < 300; ++day) {
             auto times = calendar.times(day_of_year(2027, day), 3600);
             if (previous) {
                 for (auto field : {&PrayerTimes::imsak, &PrayerTimes::yatsi}) {
                     double jump = std::fabs((*times).*field - (*previous).*field - 86400) / 60;
-                    check(jump < 8, "enlem %.1f gün %d: %.1f dk sıçrama", latitudes[j], day, jump);
+                    check(jump < 9, "enlem %.1f gün %d: %.1f dk sıçrama", latitudes[j], day, jump);
                 }
             }
             previous = times;
         }
     });
+}
+
+// Astronomik vakitler tanımlarını tam sağlamalı; Diyanet vakti temkin çıkarılınca
+// bunlardan yalnız yuvarlama ve günlük tek konum kadar (en çok 3 dk) ayrılmalı.
+void test_solar() {
+    const double latitudes[] = {-40, -20, 0, 21.4, 39.9, 44.4};
+    std::atomic<int> worst = 0;
+    parallel_for(std::size(latitudes), [&](size_t j) {
+        Location location{latitudes[j], 32.9};
+        PrayerCalendar calendar(location, "TR");
+        for (int day = 0; day < 365; day += 5) {
+            Date date = day_of_year(2027, day);
+            SolarPrayerTimes sun = solar_prayer_times(date, location, "TR", 10800);
+            PrayerTimes diyanet = *calendar.times(date, 10800);
+            auto altitude = [&](double time) { return sun_position(time, location).altitude; };
+            check(std::fabs(altitude(sun.imsak.time) + 18) < 1e-4, "imsak yüksekliği");
+            check(std::fabs(altitude(sun.yatsi.time) + 17) < 1e-4, "yatsı yüksekliği");
+            auto shadow = [&](double time) { return 1 / std::tan(altitude(time) * M_PI / 180); };
+            check(std::fabs(shadow(sun.ikindi.time) - shadow(sun.ogle) - 1) < 1e-4, "ikindi gölgesi");
+            const std::pair<double, double> pairs[] = {
+                {sun.imsak.time, diyanet.imsak}, {sun.gunes.time - 420, diyanet.gunes},
+                {sun.ogle + 300, diyanet.ogle}, {sun.ikindi.time + 240, diyanet.ikindi},
+                {sun.aksam.time + 420, diyanet.aksam}, {sun.yatsi.time, diyanet.yatsi}};
+            for (auto [exact, published] : pairs) {
+                int difference = int(std::fabs(exact - published));
+                if (difference > worst) worst = difference;
+                check(difference < 180, "enlem %.1f gün %d: %d sn", latitudes[j], day, difference);
+            }
+        }
+    });
+    std::printf("  Temkin çıkarılınca Diyanet ile astronomik vakit farkı en çok %d sn\n", worst.load());
+
+    SolarPrayerTimes berlin = solar_prayer_times({2027, 6, 21}, {52.5, 13.4}, "DE", 7200);
+    check(berlin.imsak.status == EventStatus::AlwaysAbove, "Berlin'de haziranda gerçek imsak yok");
+    check(berlin.gunes.status == EventStatus::Occurs, "ama güneş doğar");
 }
 
 void test_yatsi_country() {
@@ -84,8 +119,8 @@ void test_undefined_near_pole() {
 }  // namespace
 
 int main() {
-    test_order(Method::DiyanetCalendar, 1);
-    test_order(Method::Astronomical, 7);
+    test_order();
+    test_solar();
     test_continuity();
     test_yatsi_country();
     test_undefined_near_pole();

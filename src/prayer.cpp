@@ -10,7 +10,7 @@ namespace vakit {
 namespace {
 
 constexpr double kDay = 86400, kHour = 3600, kMinute = 60;
-constexpr double kDegree = M_PI / 180;
+constexpr double kDegree = 0.017453292519943295;  // radyan
 constexpr double kNever = std::numeric_limits<double>::quiet_NaN();
 
 constexpr double kImsakAltitude = -18;
@@ -45,51 +45,57 @@ double hour_angle(double latitude, double declination, double altitude) {
 }
 
 // Cismin gölgesinin öğle gölgesinden bir boy uzun olduğu yükseklik (asr-ı evvel).
-double asr_altitude(double latitude, double declination) {
-    double noon_zenith = std::fabs(latitude - declination);
+double asr_altitude(double noon_zenith) {
     if (noon_zenith >= 90) return kNever;  // güneş doğmuyor, gölge yok
     return std::atan(1 / (1 + std::tan(noon_zenith * kDegree))) / kDegree;
 }
 
-}  // namespace
-
-PrayerCalendar::PrayerCalendar(const Location& location, std::string_view country,
-                               Method method)
-    : location_(location), method_(method) {
+double yatsi_altitude(const Location& location, std::string_view country) {
     bool northern = location.latitude > kEstimationLatitude ||
                     std::count(std::begin(kNorthernCountries),
                                std::end(kNorthernCountries), country) > 0;
-    yatsi_altitude_ = northern ? kYatsiAltitudeNorth : kYatsiAltitude;
+    return northern ? kYatsiAltitudeNorth : kYatsiAltitude;
 }
+
+}  // namespace
+
+SolarPrayerTimes solar_prayer_times(Date date, const Location& location,
+                                    std::string_view country, double utc_offset) {
+    const double transit =
+        solar_transit(unix_time(date) + kDay / 2 - utc_offset, location);
+    auto crossing = [&](double altitude, Side side) {
+        return sun_crossing(transit, location, altitude, side);
+    };
+    double noon_zenith = 90 - sun_position(transit, location).altitude;
+    SunEvent asr{EventStatus::AlwaysBelow, 0};
+    if (noon_zenith < 90) asr = crossing(asr_altitude(noon_zenith), Side::Evening);
+    return {crossing(kImsakAltitude, Side::Morning),
+            crossing(kStandardHorizon, Side::Morning),
+            transit,
+            asr,
+            crossing(kStandardHorizon, Side::Evening),
+            crossing(yatsi_altitude(location, country), Side::Evening)};
+}
+
+PrayerCalendar::PrayerCalendar(const Location& location, std::string_view country)
+    : location_(location), yatsi_altitude_(yatsi_altitude(location, country)) {}
 
 PrayerCalendar::Day PrayerCalendar::solar_day(double midnight) const {
     const double latitude = location_.latitude;
     const SunEphemeris at_midnight = sun_ephemeris(midnight);
     const double mean_noon = kDay / 2 - location_.longitude * 240;
 
-    // Olayın gün içindeki anı; angle(dik açıklık) işaretli saat açısını verir.
-    auto event = [&](auto angle) {
-        double time = mean_noon - at_midnight.equation_of_time + angle(at_midnight.declination);
-        if (method_ == Method::Astronomical) {
-            for (int i = 0; i < 3 && !std::isnan(time); ++i) {
-                SunEphemeris sun = sun_ephemeris(midnight + time);
-                time = mean_noon - sun.equation_of_time + angle(sun.declination);
-            }
-        }
-        return time;
-    };
+    const double declination = at_midnight.declination;
+    const double transit = mean_noon - at_midnight.equation_of_time;
     auto crossing = [&](double altitude, int side) {
-        return event([=](double declination) {
-            return side * hour_angle(latitude, declination, altitude);
-        });
+        return transit + side * hour_angle(latitude, declination, altitude);
     };
 
     Day day;
-    double transit = event([](double) { return 0.0; });
     double sunrise = crossing(kStandardHorizon, -1);
     double sunset = crossing(kStandardHorizon, +1);
     if (std::isnan(sunrise) || std::isnan(sunset)) {
-        bool polar_day = at_midnight.declination * latitude > 0;
+        bool polar_day = declination * latitude > 0;
         sunrise = transit - (polar_day ? kDay / 2 : 0);
         sunset = transit + (polar_day ? kDay / 2 : 0);
     }
@@ -98,9 +104,7 @@ PrayerCalendar::Day PrayerCalendar::solar_day(double midnight) const {
     day.aksam = std::max(sunset + kAksamMargin, day.ogle + kShortest / 2);
     day.imsak = crossing(kImsakAltitude, -1);
     day.yatsi = crossing(yatsi_altitude_, +1);
-    double asr = event([=](double declination) {
-        return hour_angle(latitude, declination, asr_altitude(latitude, declination));
-    });
+    double asr = crossing(asr_altitude(std::fabs(latitude - declination)), +1);
     day.ikindi = std::isnan(asr) ? day.ogle : std::max(day.ogle, asr + kIkindiMargin);
     day.estimated = false;
     return day;
@@ -235,11 +239,7 @@ std::optional<PrayerTimes> PrayerCalendar::times(Date date, double utc_offset) {
     // Tarih çizgisi: öğle, istenen yerel güne düşmeli.
     double shift = -kDay * std::round((day.ogle + utc_offset - kDay / 2) / kDay);
     auto finish = [&](double time) {
-        time += shift;
-        if (method_ == Method::DiyanetCalendar) {
-            time = std::round(time / kMinute) * kMinute;
-        }
-        return midnight + time;
+        return midnight + std::round((time + shift) / kMinute) * kMinute;
     };
     return PrayerTimes{finish(day.imsak),  finish(day.gunes), finish(day.ogle),
                        finish(day.ikindi), finish(day.aksam), finish(day.yatsi),

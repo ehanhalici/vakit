@@ -5,9 +5,10 @@ SOFA = sofa/20231011/c/src
 BUILD = build
 
 SOFA_OBJS = $(patsubst $(SOFA)/%.c,$(BUILD)/sofa/%.o,$(filter-out $(SOFA)/t_sofa_c.c,$(wildcard $(SOFA)/*.c)))
-CORE_OBJS = $(BUILD)/sun.o $(BUILD)/prayer.o
+CORE_OBJS = $(BUILD)/sun.o $(BUILD)/moon.o $(BUILD)/prayer.o $(BUILD)/hijri.o
 LIB = $(BUILD)/libvakit.a
-TESTS = $(BUILD)/test_sun $(BUILD)/test_prayer $(BUILD)/test_diyanet
+TESTS = $(BUILD)/test_sun $(BUILD)/test_moon $(BUILD)/test_hijri $(BUILD)/test_prayer \
+	$(BUILD)/test_diyanet
 
 # ImGui arayüzü. Silinince bu bölüm, main.cpp, imgui/ ve ImGuiDatePicker/ gider.
 UI_SRCS = main.cpp imgui/imgui.cpp imgui/imgui_demo.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp \
@@ -15,7 +16,7 @@ UI_SRCS = main.cpp imgui/imgui.cpp imgui/imgui_demo.cpp imgui/imgui_draw.cpp img
 	imgui/backends/imgui_impl_opengl3.cpp ImGuiDatePicker/ImGuiDatePicker.cpp
 UI_OBJS = $(patsubst %.cpp,$(BUILD)/ui/%.o,$(UI_SRCS))
 
-.PHONY: all run lib test clean
+.PHONY: all run lib test clean moon-data
 
 all: main
 
@@ -24,7 +25,7 @@ run: main
 
 lib: $(LIB)
 
-# `make -j3 test` üçünü aynı anda çalıştırır.
+# `make -j5 test` hepsini aynı anda çalıştırır.
 test: $(TESTS:%=run-%)
 
 run-$(BUILD)/test_%: $(BUILD)/test_%
@@ -50,7 +51,12 @@ $(BUILD)/ui/%.o: %.cpp
 	$(CXX) -std=c++17 -O2 -Wall -MMD -Iimgui -Iimgui/backends -c $< -o $@
 
 $(BUILD)/test_%: tests/test_%.cpp tests/check.hpp $(LIB)
-	$(CXX) $(CXXFLAGS) -pthread $< $(LIB) -o $@
+	$(CXX) $(CXXFLAGS) -I$(SOFA) -pthread $< $(LIB) -o $@
+
+# src/moon_data.inc depoda durur; yalnız yeniden üretmek için (önce tools/fetch_moon_vectors.py).
+moon-data: tools/build_moon.cpp $(SOFA_OBJS)
+	$(CXX) $(CXXFLAGS) -I$(SOFA) $^ -o $(BUILD)/build_moon
+	$(BUILD)/build_moon 16 17 src/moon_data.inc
 
 clean:
 	rm -rf $(BUILD) main
