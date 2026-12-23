@@ -1,167 +1,80 @@
-#include <cstdio>
-#include <stdio.h>
-#include <time.h>
 #include <cmath>
-#include <algorithm>
+#include <cstdlib>
+#include <ctime>
+#include <optional>
+#include <string>
 #include "imgui/misc/single_file/imgui_single_file.h"
 #include "imgui/backends/imgui_impl_glfw.h"
 #include "imgui/backends/imgui_impl_opengl3.h"
 #include "ImGuiDatePicker/ImGuiDatePicker.hpp"
 #include <GLFW/glfw3.h>
-#include "sofa/20231011/c/src/sofa.h"
-
-
+#include "src/prayer.hpp"
+#include "src/sun.hpp"
 
 #define DEG_TO_RAD (M_PI / 180.0)
-#define RAD_TO_DEG (180.0 / M_PI)
-
-#define OBSERVER_HEIGHT 1054
-
-char *time_zone;
-double altitude, azimuth, sun_angle, sun_x, sun_y;
-tm selected_tm;
-int hour, minute;
-double OBSERVER_LAT = 38.72868; // Enlem
-double OBSERVER_LON = 34.38236; // Boylam
-
 
 #define GET_YEAR(timePoint) int(timePoint.tm_year + 1900)
 #define GET_MON(timePoint) int(timePoint.tm_mon + 1)
 
+vakit::Location observer{38.72868, 34.38236, 1054};
+char time_zone[64] = "Europe/Istanbul";  // IANA adı
+char country[3] = "TR";
+tm selected_tm;
+int hour, minute;
 
-#define GET_YEAR_PTR(timePoint) int(timePoint->tm_year + 1900)
-#define GET_MON_PTR(timePoint) int(timePoint->tm_mon + 1)
+vakit::SunPosition sun;
+vakit::SunEvents events;
+std::optional<vakit::PrayerTimes> prayers;
+double sun_x, sun_y;
 
 void set_time() {
-    time_t now = time(0);
-    tm *ltm = localtime(&now);
-    selected_tm = *localtime(&now);  // pointer'ı struct'a kopyala
-    time_zone = (char *)ltm->tm_zone;
-    //selected_tm.tm_mon += 1; 
+    setenv("TZ", time_zone, 1);
+    tzset();
+    time_t now = time(nullptr);
+    selected_tm = *localtime(&now);
     hour = selected_tm.tm_hour;
-    minute =selected_tm.tm_min;
+    minute = selected_tm.tm_min;
 }
 
+void calculate() {
+    setenv("TZ", time_zone, 1);
+    tzset();
+    tm local = selected_tm;
+    local.tm_sec = 0;
+    local.tm_isdst = -1;  // yaz saatine mktime karar versin
+    local.tm_hour = 12;
+    local.tm_min = 0;
+    mktime(&local);
+    double utc_offset = local.tm_gmtoff;
 
-double calculate_refraction(double geometric_alt_deg, double pressure_hPa, double temperature_C) {
-    // Atmosferik kırılma Güneş ışığını bükerek daha yüksek görünmesini sağlar.
-    // Bu etki, düşük atmosferik basınç nedeniyle gözlemci yüksekliği ile azalır.
-    // Kırılmayı yaklaşık olarak hesaplamak için Saemundsson formülünü kullanın:
-    // Saemundsson formula (valid for apparent altitude > -1 degree)
-    double R_arcmin = (1.02 / tan((geometric_alt_deg + 10.3 / (geometric_alt_deg + 5.11)) * DEG_TO_RAD)) 
-                      * (pressure_hPa / 1010.0)  // Adjust for pressure
-                      * (283.0 / (temperature_C + 273.15));  // Adjust for temperature
-    return R_arcmin / 60.0;  // Convert arcminutes to degrees
-}
+    local.tm_hour = hour;
+    local.tm_min = minute;
+    local.tm_isdst = -1;
+    time_t time = mktime(&local);
 
-double estimate_pressure(double height_m) {
-    // Basıncı yaklaşık olarak hesaplamak için barometrik formülü kullanın
-    // Barometric formula (simplified)
-    return 1013.25 * exp(-height_m / 8435.2);  // Returns pressure in hPa
-}
-
-// Güneş açısını hesaplayan fonksiyon
-void calculate_sun_angle() {
-    double jd_utc, fjd;
-    double sun_ra, sun_dec;
-    double gast, last;
-
-
-    // Copy local time into a tm struct
-    struct tm local_tm = selected_tm;  // Assume selected_tm is your local time
-    local_tm.tm_hour = hour;           // Local hour
-    local_tm.tm_min = minute;          // Local minute
-    local_tm.tm_sec = 0;
-    local_tm.tm_isdst = -1;  // Let mktime determine daylight saving time
-
-    // Convert local tm to time_t (UTC epoch time)
-    time_t utc_time = mktime(&local_tm);
-    if (utc_time == -1) {
-        // Handle error: invalid time
-        return;
-    }
-
-    // Convert UTC epoch time to UTC tm struct
-    struct tm* utc_tm = gmtime(&utc_time);
-    if (!utc_tm) {
-        // Handle error
-        return;
-    }
-
-    // Extract UTC components for SOFA
-    int utc_year = GET_YEAR_PTR(utc_tm);  // tm_year is years since 1900
-    int utc_month = GET_MON_PTR(utc_tm) ;      // tm_mon is 0-based (0=Jan)
-    int utc_day = utc_tm->tm_mday;
-    int utc_hour = utc_tm->tm_hour;
-    int utc_min = utc_tm->tm_min;
-
-    iauDtf2d("UTC", utc_year, utc_month, utc_day, 
-             utc_hour, utc_min, 0.0, &jd_utc, &fjd);
-    //iauDtf2d("UTC", GET_YEAR(utc_tm), selected_tm.tm_mon, 
-    //          selected_tm.tm_mday, hour, minute, 0.0, &jd_utc, &fjd);
-
-    // Calculate Sun's RA and Dec (invert Earth's position from Epv00)
-    double pvh[2][3], pvb[2][3];
-    iauEpv00(jd_utc, fjd, pvh, pvb);
-    sun_ra = atan2(-pvh[0][1], -pvh[0][0]); // Invert coordinates
-    double xy_sun = sqrt(pvh[0][0]*pvh[0][0] + pvh[0][1]*pvh[0][1]);
-    sun_dec = atan2(-pvh[0][2], xy_sun);
-
-    // Compute LAST
-    gast = iauGmst06(jd_utc, fjd, jd_utc, fjd);
-    last = gast + (OBSERVER_LON * DEG_TO_RAD); // Ensure OBSERVER_LON is in radians
-    last = fmod(last, 2 * M_PI);
-    if (last < 0) last += 2 * M_PI;
-
-    // Hour angle and altitude
-    double ha = last - sun_ra;
-    double sin_alt = sin(OBSERVER_LAT * DEG_TO_RAD) * sin(sun_dec) + 
-                     cos(OBSERVER_LAT * DEG_TO_RAD) * cos(sun_dec) * cos(ha);
-    altitude = asin(sin_alt) * RAD_TO_DEG;
-
-    double pressure_hPa = estimate_pressure(OBSERVER_HEIGHT);
-
-    // (b) Assume temperature (e.g., 10°C) or pass as parameter
-    double temperature_C = 10.0;
-
-    // (c) Calculate refraction and adjust altitude
-    double geometric_alt_deg = altitude;  // Your existing geometric altitude
-    double refraction_deg = calculate_refraction(geometric_alt_deg, pressure_hPa, temperature_C);
-    altitude = geometric_alt_deg + refraction_deg;  // Apparent altitude
-
-    // Ensure altitude stays within [-90, 90]
-    if (altitude > 90.0) altitude = 90.0;
-    if (altitude < -90.0) altitude = -90.0;
-
-    // Azimuth using atan2 for correct quadrant
-    double cos_alt = cos(asin(sin_alt));
-    double sin_az = -sin(ha) * cos(sun_dec);
-    double cos_az = (sin(sun_dec) - sin_alt * sin(OBSERVER_LAT * DEG_TO_RAD)) / 
-                    (cos_alt * cos(OBSERVER_LAT * DEG_TO_RAD));
-    azimuth = atan2(sin_az, cos_az) * RAD_TO_DEG;
-    if (azimuth < 0) azimuth += 360.0;
-    
-    // Altitude (Yükseklik Açısı, alt):
-
-    // Ufuk düzlemine (yere) göre yüksekliği gösterir.
-    // 0° → Tam ufukta (doğuş/batış zamanı).
-    // +90° → Tam tepede (öğle vakti, Güneş tam tepe noktada).
-    // -10° → Ufkun altında (Güneş batmış, gece olmuş).
-    // Özet: Güneşin ne kadar yukarıda olduğunu gösterir.
-
-    //Azimuth (Yön Açısı, az):
-
-    // Kuzey (0°) baz alınarak saat yönünde ölçülen açı.
-    // 0° → Tam kuzey.
-    // 90° → Doğu.
-    // 180° → Güney (Güneş öğle vakti burada olur).
-    // 270° → Batı.
-    // Özet: Güneşin hangi yönde olduğunu gösterir.
+    vakit::Date date{GET_YEAR(selected_tm), GET_MON(selected_tm), selected_tm.tm_mday};
+    vakit::Atmosphere atmosphere{vakit::standard_pressure(observer.elevation)};
+    sun = vakit::sun_position(time, observer, atmosphere);
+    events = vakit::sun_events(date, observer, utc_offset);
+    prayers = vakit::PrayerCalendar(observer, country).times(date, utc_offset);
 
     // [-90, 90] -> [-1, 1]
-    sun_y = altitude / 90;
-    sun_x = fmod((azimuth + 90), 360);
+    sun_y = sun.apparent_altitude / 90;
+    sun_x = fmod(sun.azimuth + 90, 360);
+}
 
+void show_time(const char* name, double unix_time) {
+    time_t time = time_t(std::floor(unix_time));
+    tm local = *localtime(&time);
+    ImGui::Text("%-7s %02d:%02d:%02d", name, local.tm_hour, local.tm_min, local.tm_sec);
+}
+
+void show_event(const char* name, const vakit::SunEvent& event) {
+    if (event.status == vakit::EventStatus::Occurs) {
+        show_time(name, event.time);
+    } else {
+        ImGui::Text("%-7s yok", name);
+    }
 }
 
 void DrawSun(ImDrawList* draw_list, ImVec2 center, float radius) {
@@ -171,8 +84,6 @@ void DrawSun(ImDrawList* draw_list, ImVec2 center, float radius) {
 
     float x = center.x + radius * cos(sun_x * DEG_TO_RAD)  ;
     float y = center.y + (-1 * sun_y * radius) ; // Ekranda yukarı negatif y eksenidir
-    ImGui::Text("sun X: %.2f°", sun_x);
-    ImGui::Text("x: %.2f°", cos(sun_x));
     // Güneş'i çember olarak çiz
     int sun_size = 7;
     draw_list->AddCircleFilled(ImVec2(x, y), sun_size, IM_COL32(255, 255, 0, 255));
@@ -183,16 +94,12 @@ void DrawSun(ImDrawList* draw_list, ImVec2 center, float radius) {
 void render_ui() {
     ImGui::Begin("Günes Acisi Hesaplayici");
 
-    ImGui::InputDouble("Enlem" , &OBSERVER_LAT, 0.1, 1,  "%.8f");
-    ImGui::InputDouble("Boylam", &OBSERVER_LON, 0.1, 1,  "%.8f");
+    ImGui::InputDouble("Enlem" , &observer.latitude, 0.1, 1,  "%.8f");
+    ImGui::InputDouble("Boylam", &observer.longitude, 0.1, 1,  "%.8f");
+    ImGui::InputDouble("Rakim", &observer.elevation, 10, 100,  "%.0f");
+    ImGui::InputText("Saat dilimi", time_zone, sizeof time_zone);
+    ImGui::InputText("Ulke", country, sizeof country, ImGuiInputTextFlags_CharsUppercase);
     ImGui::DatePicker("Date", selected_tm);
-    // if (ImGui::DatePicker("Date", selected_tm))
-    // {
-        //selected_tm.tm_mon += 1;
-        // Perform some event whenever the date 't' is changed
-    // }   
-    //ImGui::SliderInt("Saat", &hour, 0, 23);
-    //ImGui::SliderInt("Dakika", &minute, 0, 59);
 
     // Saat ayarı
     ImGui::InputInt("Saat", &hour, 1, 1, ImGuiInputTextFlags_CharsDecimal);
@@ -209,20 +116,37 @@ void render_ui() {
         hour = (hour - 1 + 24) % 24;  // Dakika -1 olunca saat azalır
     }
     
-    // ImGui::InputInt("Saat", &hour, 1, 5, ImGuiInputTextFlags_CharsDecimal);
-    // hour = (hour + 24) % 24;  // 0-23 arasında sınırla
+    observer.latitude = std::fmax(-90, std::fmin(90, observer.latitude));
 
-    // ImGui::InputInt("Dakika", &minute, 1, 10, ImGuiInputTextFlags_CharsDecimal);
-    // minute = (minute + 60) % 60;  // 0-59 arasında sınırla
+    // Hesap her karede yinelenmesin, yalnızca girdi değişince yapılsın.
+    char state[256];
+    snprintf(state, sizeof state, "%.8f %.8f %.1f %s %s %d %d %d %d %d", observer.latitude,
+             observer.longitude, observer.elevation, time_zone, country, selected_tm.tm_year,
+             selected_tm.tm_mon, selected_tm.tm_mday, hour, minute);
+    static std::string calculated;
+    if (calculated != state) {
+        calculate();
+        calculated = state;
+    }
 
-
-    calculate_sun_angle();
-    ImGui::Text("Tarih: %04d-%02d-%02d", GET_YEAR(selected_tm), GET_MON(selected_tm), selected_tm.tm_mday);
-    ImGui::Text("Saat: %02d:%02d", selected_tm.tm_hour, selected_tm.tm_min);
-    ImGui::Text("Zaman Dilimi: %s", time_zone);
-    ImGui::Text("Günes Acisi: %.2f°", sun_angle);
-    ImGui::Text("Altitude: %.2f°", altitude);
-    ImGui::Text("Azimuth: %.2f°", azimuth);
+    ImGui::Text("Yükseklik: %.2f° (kirilmasiz %.2f°)", sun.apparent_altitude, sun.altitude);
+    ImGui::Text("Azimut:    %.2f°", sun.azimuth);
+    ImGui::Separator();
+    show_event("Dogus", events.sunrise);
+    show_time("Zeval", events.transit);
+    show_event("Batis", events.sunset);
+    ImGui::Separator();
+    if (prayers) {
+        show_time("Imsak", prayers->imsak);
+        show_time("Günes", prayers->gunes);
+        show_time("Ögle", prayers->ogle);
+        show_time("Ikindi", prayers->ikindi);
+        show_time("Aksam", prayers->aksam);
+        show_time("Yatsi", prayers->yatsi);
+        if (prayers->estimated) ImGui::Text("Imsak ve yatsi takdiridir.");
+    } else {
+        ImGui::Text("Bu enlemde namaz vakti tanimli degil.");
+    }
 
     ImGui::End();
 }
