@@ -6,12 +6,14 @@
 // dünyanın herhangi bir yerinde görülebilmesi bütün dünya için yeter. Görülme güneş
 // battıktan sonradır; gündüz görülmesi hesaba katılmaz.
 //
-// Belgenin açık bıraktığı, yayımlanan 2022-2035 takvimlerinden çıkarılan ayrıntılar:
-//  - İlk görünüş, yer merkezinden açının 8 dereceye ulaştığı andır. Ay, bu anın UTC
-//    tarihinden sonraki gün başlar.
+// 2016 İstanbul Hicri Takvim Birliği Kongresi'nin tekli takvim kuralı
+// (https://tarjih.or.id/wp-content/uploads/2025/06/Pocket-Book-of-KHGT.pdf, s. 44-45):
+//  - Ay, hilalin ilk görünüşünün UTC tarihinden sonraki gün başlar. İlk görünüş, yer
+//    merkezinden açının 8 dereceye ulaştığı andır (Diyanet haritalarından ölçüldü).
 //  - İlk görünüş UTC gece yarısını geçtiği hâlde Amerika ana karasında hâlâ önceki
-//    günün akşamıysa ve hilal orada (kırılma dahil 5 derece) görülebiliyorsa, ay bir gün
-//    erken başlar; yeter ki içtima Yeni Zelanda'da imsaktan önce olsun.
+//    günün akşamıysa ve hilal orada görülebiliyorsa, ay bir gün erken başlar; yeter ki
+//    içtima Yeni Zelanda'da imsaktan önce olsun.
+// 5 derecenin kırılma dahil yükseklik olduğu, yayımlanan takvimden çıkarıldı.
 #pragma once
 
 #include "sun.hpp"

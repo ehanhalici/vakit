@@ -16,11 +16,15 @@ constexpr double kSynodicMonth = 29.530588853 * kDay;
 constexpr double kElongation = 8;
 constexpr double kAltitude = 5;
 
-// Yeni Zelanda ana karasının en doğusu (East Cape); imsak -18 derece.
-constexpr Location kNewZealand{-37.7, 178.5};
+// Wellington; imsak -18 derece. KHGT kitapçığının örneğindeki imsakı (8 Mart 2027
+// 16:35:16 UTC) bu nokta ve açı 1 saniye farkla verir.
+constexpr Location kNewZealand{-41.29, 174.78};
 
-// Resmî takvimin kuraldan ayrıldığı aylar. İkisinde de hilal yalnız Alaska'da
-// görülebiliyor ve resmî takvim onu saymamış; sebebi yayımlanmadı.
+// Resmî takvimin kuraldan ayrıldığı aylar; sebepleri yayımlanmadı.
+//  - 1444/11: şartlar rahatça sağlanıyor (Alaska'nın batısında açı 8,5 dereceye varıyor,
+//    içtima imsaktan yaklaşık 2 saat önce). Kurala göre 20 Mayıs olmalıydı.
+//  - 1453/12: sınırda. Hilal ana karada yalnız Alaska'nın batı ucunda, 8 dereceyi
+//    0,03 derece (2 dakika) aşarak görülebiliyor.
 struct Exception {
     int year, month;
     Date first_day;

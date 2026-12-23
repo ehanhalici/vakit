@@ -55,11 +55,13 @@ The angles, margins and high-latitude rule come from the [published criteria](ht
 
 Diyanet [states](https://vakithesaplama.diyanet.gov.tr/haritalar.php) the criteria of the 1978 Istanbul conference: at least 8° between Moon and Sun after conjunction, and the Moon at least 5° high at sunset. A crescent that can be seen anywhere on Earth counts for everyone. Sighting means [after sunset](https://vakithesaplama.diyanet.gov.tr/hicri_farki.php), so the classical question of a crescent seen by day, before or after noon, does not arise.
 
-These details were inferred from the published calendars and maps:
+The date follows the single calendar adopted at the 2016 Istanbul congress. Its rule is written out in the [booklet](https://tarjih.or.id/wp-content/uploads/2025/06/Pocket-Book-of-KHGT.pdf) of Muhammadiyah, which uses the same calendar, and in a [study](https://ejournal.um.edu.my/index.php/RIS/article/download/31861/13456/139810) of it (Zakuwa and Sa'adan, 2021):
 
-* The first sighting is the moment the geocentric angle reaches 8°. The month starts on the day after its UTC date.
-* If that moment is past midnight UTC but the crescent can still be seen that evening on the American mainland (5° including refraction), the month starts one day earlier, provided that the conjunction came before dawn in New Zealand.
-* Two months of the official calendar do not follow this rule: Zilkade 1444 (May 2023) and Zilhicce 1453 (March 2032). They are listed as exceptions in [src/hijri.cpp](src/hijri.cpp).
+* The month starts on the day after the UTC date of the first sighting. That is the moment the geocentric angle reaches 8°, as measured from Diyanet's maps.
+* If that moment is past midnight UTC but the crescent can still be seen that evening on the American mainland (5°), the month starts one day earlier, provided that the conjunction came before dawn in New Zealand. Dawn is taken at -18° in Wellington, which reproduces the booklet's example to within a second. That the 5° include refraction was inferred from the published months.
+* Two months of the official calendar do not follow this rule and are listed as exceptions in [src/hijri.cpp](src/hijri.cpp). Diyanet gives no reason for either.
+  * Zilkade 1444 (May 2023): the conditions are met with room to spare, and Diyanet's own map shows western Alaska inside the visible area. The study above also finds them met, which gives 20 May; the official date is 21 May.
+  * Zilhicce 1453 (March 2032): a borderline case. On the mainland only the western tip of Alaska qualifies, by 0.03° or two minutes.
 
 The Hijri date is given to the whole civil day, as in Diyanet's tables. Religiously the day begins at akşam, so the next date applies from then on.
 
