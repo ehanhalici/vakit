@@ -1,0 +1,57 @@
+#!/bin/sh
+# Her push'tan önce IANA'nın saat dilimi listesine bakar. data/zones.tsv geride kaldıysa listeyi
+# yeniler, sınar, commit eder ve push'u durdurur: git gönderilecek commit'leri hook'tan önce
+# seçtiği için yeni commit ancak yeniden çalıştırılan push'la gider. Liste güncelse ya da
+# IANA'ya ulaşılamıyorsa push'a karışmaz.
+#
+# Depo klonlandıktan sonra bir kez etkinleştirilir: git config core.hooksPath .githooks
+# Bir kez atlamak için: git push --no-verify
+
+source=https://data.iana.org/time-zones/tzdb
+zones=data/zones.tsv
+
+skip() {
+    echo "saat dilimi listesi: $1; push sürüyor" >&2
+    exit 0
+}
+
+cd "$(git rev-parse --show-toplevel)" || exit 0
+
+# Yalnız üzerinde çalışılan dal gönderiliyorsa; yeni commit başka bir dala ait olmamalı.
+branch=$(git symbolic-ref -q HEAD) || exit 0
+mine=
+while read -r local_ref _ _ _; do
+    if [ "$local_ref" = "$branch" ] || [ "$local_ref" = HEAD ]; then mine=yes; fi
+done
+[ "$mine" ] || exit 0
+
+current=$(sed -n '1s/^# IANA tz \([0-9]\{4\}[a-z]*\);.*/\1/p' "$zones")
+latest=$(curl -fsS --max-time 10 "$source/version") || skip "IANA'ya ulaşılamadı ($current kullanılıyor)"
+echo "$latest" | grep -qxE '[0-9]{4}[a-z]+' || skip "IANA'dan beklenmeyen yanıt geldi"
+newest=$(printf '%s\n' "$current" "$latest" | LC_ALL=C sort | tail -n 1)
+[ "$newest" = "$current" ] && exit 0
+
+git diff --quiet HEAD -- "$zones" || skip "$zones üzerinde commit edilmemiş değişiklik var, $latest alınmadı"
+
+# Eksik araçları nix-shell getirir.
+with() {
+    tool=$1 packages=$2 command=$3
+    if command -v "$tool" >/dev/null; then sh -c "$command"; else nix-shell $packages --run "$command"; fi
+}
+folder=$(mktemp -d) || exit 0
+trap 'rm -r "$folder"' EXIT
+fail() {
+    git checkout -q HEAD -- "$zones"
+    skip "$latest $1, $current ile kalındı"
+}
+echo "saat dilimi listesi: $current -> $latest" >&2
+curl -fsS --max-time 60 -o "$folder/tzdata.zi" "$source/tzdata.zi" || fail "indirilemedi"
+[ "$(head -n 1 "$folder/tzdata.zi")" = "# version $latest" ] || fail "eksik indi"
+with zic "-p tzdata.bin python3" "python3 tools/build_zones.py '$folder/tzdata.zi'" >&2 || fail "dönüştürülemedi"
+with cmake "" "make build/pc/Makefile && cmake --build build/pc --target run_timezone" >"$folder/log" 2>&1 || {
+    tail -n 15 "$folder/log" >&2
+    fail "sınamadan geçmedi"
+}
+git commit -q -m "saat dilimi listesi iana $latest surumune guncellendi" -- "$zones" || fail "commit edilemedi"
+echo "saat dilimi listesi: $latest commit edildi; göndermek için git push'u yeniden çalıştırın" >&2
+exit 1

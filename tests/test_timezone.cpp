@@ -105,7 +105,7 @@ void test_device(const std::string& zones, const std::vector<std::string>& names
     if (system.version == ZoneList(zones, {}).version()) check(different == 0, "aynı sürümde fark olmaz");
 }
 
-// Telefonların kendi verisi eski olabildiğinden yalnız bilgisayarda
+// Yalnız bilgisayarda ve sistemin listesi aynı sürümdeyse
 void test_system(const std::string& zones, const std::vector<std::string>& names) {
     std::mt19937 random(1);
     std::uniform_real_distribution<double> moments(at(1900, 1, 1, 0), at(2100, 1, 1, 0));
@@ -147,7 +147,9 @@ int main() {
     test_choice(zones);
     test_device(zones, names);
 #ifndef __ANDROID__
-    test_system(zones, names);
+    // Sürümler ayrıysa kurallar da ayrı olabilir; o zaman kıyas bir şey söylemez.
+    if (system_zones().version == ZoneList(zones, {}).version()) test_system(zones, names);
+    else std::printf("  Sistemin sürümü başka; karşılaştırma atlandı\n");
 #endif
     return report("test_timezone");
 }

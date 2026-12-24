@@ -68,6 +68,12 @@ make -j8
 
 `--recursive` unutulduysa önce `git submodule update --init` çalıştırılır. Hesapları denetleyen testler `make -j8 test` ile çalışır.
 
+Depoya katkı verenler, her push'tan önce güncel saat dilimi listesini alan hook'u bir kez açar:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 ## Android
 
 Uygulama Android 8.0 ve üstünde çalışır; internet, konum ve depolama izni istemez. Derleme araçlarını `make` kendisi getirir. İlk çalıştırma yaklaşık 2 GB indirir ve Android SDK lisansının kabul edildiği anlamına gelir.
