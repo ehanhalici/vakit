@@ -44,6 +44,7 @@ const char* const kHijriMonths[] = {"Muharrem", "Safer", "Rebiülevvel", "Rebiü
                                     "Ramazan", "Şevval", "Zilkade", "Zilhicce"};
 const char* const kMonths[] = {"Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
                                "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"};
+const char* const kDays[] = {"Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"};
 // PhaseName sırasıyla
 const char* const kPhases[] = {"Yeni ay", "Hilal (büyüyen)", "İlk dördün", "Şişkin ay (büyüyen)",
                                "Dolunay", "Şişkin ay (küçülen)", "Son dördün", "Hilal (küçülen)"};
@@ -98,11 +99,11 @@ void arrange(ImVec2 display) {
     layout.shape = w >= 1100 && h >= 560 && h <= 0.7f * w ? Shape::Wide : h > 0.62f * w ? Shape::Tall : Shape::Short;
     const bool sky = mode == Mode::Sky;
     if (layout.wide()) {
-        layout.header = sky ? 100 : 0;
+        layout.header = sky ? 122 : 0;
         layout.panel = h - 156;
     } else if (layout.shape == Shape::Short) {
         // Avrupa ile Asya'nın kuzeyi görünsün; güneyde yalnız okyanus örtülür.
-        layout.cell = 66, layout.panel = h - 132, layout.map_latitude = 14;
+        layout.cell = 66, layout.panel = h - 132, layout.map_latitude = 18;
     } else {
         const float row = w >= 600 ? 80 : 150;  // vakitlerin en az yüksekliği: tek sıra veya 3 x 2
         layout.columns = w >= 600 ? 6 : 3;
@@ -113,11 +114,11 @@ void arrange(ImVec2 display) {
             return;
         }
         used += kTimelineHeight;
-        layout.header = w >= 600 ? 100 : 88;
+        layout.header = w >= 600 ? 122 : 108;
         layout.panel = std::min(layout.header + w / 2, h - used - row);  // dünya 2:1'dir
         float left = h - layout.panel - used;
         if (left >= kCardHeight + kMargin + row) layout.cards = kCardHeight, left -= kCardHeight + kMargin;
-        if (left >= 6 * 42) layout.columns = 1;
+        if (left >= 6 * 40) layout.columns = 1;
         else if (left >= 150) layout.columns = 3;
         layout.cell = left * layout.columns / 6;
     }
@@ -159,6 +160,7 @@ struct Now {
     std::vector<Location> sun_path, moon_path;  // önümüzdeki 24 saat
     std::vector<Mark> marks;
     HijriDate hijri;
+    int weekday;  // hicri günün adı; o da akşam vaktinde değişir
     HijriMonth month;
     double last_new_moon, next[4];  // sonraki yeni ay, ilk dördün, dolunay, son dördün
 } now;
@@ -344,6 +346,11 @@ void calculate_phases(double time) {
     }
 }
 
+// Pazartesi 0
+int weekday_of(Date date) {
+    return (int(std::floor(unix_time(date) / kDay)) % 7 + 7 + 3) % 7;  // 1.1.1970 perşembe
+}
+
 void calculate_now() {
     const double time = selected_time;
     Atmosphere atmosphere{standard_pressure(spot.location.elevation)};
@@ -366,6 +373,7 @@ void calculate_now() {
     if (last != unix_time(date)) {
         last = unix_time(date);
         now.hijri = hijri_date(date);
+        now.weekday = weekday_of(date);
         now.month = hijri_month(now.hijri.year, now.hijri.month);
     }
     calculate_phases(time);
@@ -526,31 +534,40 @@ void draw_sky(ImDrawList* list, MapView& map) {
     ImVec2 moon = map.screen(now.sublunar.latitude, now.sublunar.longitude);
     const float size = std::clamp(layout.display.x / 900, 0.65f, 1.0f);  // küçük haritada küçük cisimler
     const bool sparse = layout.display.x < 520;  // saatler üst üste binmesin
+    const ImVec2 pin = map.screen(spot.location.latitude, spot.location.longitude);
+    const float pin_width = text_width(fonts.body, spot.name) + 38;
     auto marks = [&](Location Mark::*point, ImVec2 body, ImU32 color, float side) {
         for (const Mark& mark : now.marks) {
             if (sparse && std::llround((mark.time + day.offset) / kMarkStep) % 2) continue;
             ImVec2 p = map.screen((mark.*point).latitude, (mark.*point).longitude);
             if (std::hypot(p.x - body.x, p.y - body.y) < 40 * size) continue;  // cismin altında kalır
             list->AddCircleFilled(p, 2.2f, color, 16);
+            // Seçili yerin adıyla çakışan saat yazılmaz, noktası kalır.
+            const float gap = p.x - pin.x, down = p.y + side + 8 - pin.y;
+            if (std::fabs(down) < 18 && gap > -34 && gap < pin_width) continue;
             map_text(list, fonts.small, ImVec2(p.x, p.y + side), (color & 0x00FFFFFF) | 190u << IM_COL32_A_SHIFT, clock_text(mark.time), 0.5f);
         }
     };
-    // Yollar yakınsa yazılar karşılıklı taraflara
-    float side = now.subsolar.latitude >= now.sublunar.latitude ? -1.0f : 1.0f;
-    marks(&Mark::sun, sun, kSunColor, side < 0 ? -24.0f : 6.0f);
-    marks(&Mark::moon, moon, kMoonColor, side < 0 ? 6.0f : -24.0f);
+    // Yollar yakınsa yazılar karşılıklı taraflara; üstteki tarihe ve alttaki panele binecekse öbür tarafa
+    const float ceiling = layout.shape == Layout::Shape::Short ? 96 : layout.header;
+    auto side = [&](float y, bool above, float height) { return above ? y - height > ceiling : y + height > layout.panel; };
+    const bool sun_above = now.subsolar.latitude >= now.sublunar.latitude;
+    marks(&Mark::sun, sun, kSunColor, side(sun.y, sun_above, 24) ? -24.0f : 6.0f);
+    const bool moon_marks = side(moon.y, !sun_above, 24), phase_above = side(moon.y, !sun_above, 60);
+    marks(&Mark::moon, moon, kMoonColor, moon_marks ? -24.0f : 6.0f);
     draw_pin(list, map, true);
     draw_sun(list, sun, 11 * size);
     draw_moon(list, moon, 13 * size);
     if (map.hovered() && near_mouse(moon, 22)) moon_tooltip();
     else if (map.hovered() && near_mouse(sun, 22)) sun_tooltip();
     if (layout.cards > 0) return;  // evre kartta yazılı
-    float below = side < 0 ? 20.0f : -58.0f;
+    const float below = phase_above ? -58.0f : 20.0f;
     const char* phase = kPhases[int(phase_name(now.phase))];
-    float half = fonts.body->CalcTextSizeA(fonts.body->FontSize, 1e6f, 0, phase).x / 2 + 8;
+    const std::string bright = format("%%%.0f aydınlık", now.phase.illuminated * 100);
+    float half = std::max(text_width(fonts.body, phase), text_width(fonts.small, bright)) / 2 + 8;
     float x = std::clamp(moon.x, half, std::max(half, ImGui::GetIO().DisplaySize.x - half));  // kenarda kesilmesin
     map_text(list, fonts.body, ImVec2(x, moon.y + below), kText, phase, 0.5f);
-    map_text(list, fonts.small, ImVec2(x, moon.y + below + 20), kDim, format("%%%.0f aydınlık", now.phase.illuminated * 100), 0.5f);
+    map_text(list, fonts.small, ImVec2(x, moon.y + below + 20), kDim, bright, 0.5f);
 }
 
 constexpr ImGuiWindowFlags kPlain = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
@@ -591,7 +608,7 @@ void show_calendar() {
     ImGui::PopStyleColor(2);
     ImGui::Spacing();
     double first = unix_time({year, month, 1});
-    int weekday = (int(std::floor(first / kDay)) % 7 + 7 + 3) % 7;  // 1.1.1970 perşembe; pazartesi 0
+    const int weekday = weekday_of({year, month, 1});
     int days = int((unix_time(month == 12 ? Date{year + 1, 1, 1} : Date{year, month + 1, 1}) - first) / kDay);
     if (ImGui::BeginTable("gunler", 7)) {
         ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.5f, 0.5f));
@@ -614,18 +631,19 @@ void show_calendar() {
     ImGui::PopFont();
 }
 
-// Üstte yalnız hicri ve miladi tarih. Hicri tarih akşam vaktinde değişir.
+// Üstte hicri tarih, miladi tarih ve gün. Gün ile hicri tarih akşam vaktinde, miladi tarih gece yarısı değişir.
 void show_header() {
     const bool corner = layout.shape == Layout::Shape::Short;  // solda; ortada Avrupa görünsün
     const std::string hijri = format("%d %s %d", now.hijri.day, kHijriMonths[now.hijri.month - 1], now.hijri.year);
     const std::string date = format("%d %s %d", day.date.day, kMonths[day.date.month - 1], day.date.year);
-    ImFont* const large = corner ? fonts.large : layout.header >= 100 ? fonts.huge : fonts.title;
+    ImFont* const large = corner ? fonts.large : layout.header >= 122 ? fonts.huge : fonts.title;
     ImFont* const font = corner ? fitting({fonts.large, fonts.body}, hijri, layout.display.x * 0.45f)
                                 : fitting({large, fonts.title, fonts.large, fonts.body}, hijri, layout.display.x - 24);
     const float hijri_width = text_width(font, hijri), date_width = text_width(fonts.body, date);
     const float panel = std::max(hijri_width + 2 * kMargin, date_width + 120);
     const float x = corner ? 0 : (layout.display.x - panel) / 2;
-    const float top = large == fonts.huge ? 14 : 10, date_top = top + large->FontSize + 7, height = date_top + fonts.body->FontSize + 14;
+    const float top = large == fonts.huge ? 12 : 8, date_top = top + large->FontSize + 7;
+    const float day_top = date_top + fonts.body->FontSize + 6, height = day_top + fonts.body->FontSize + 8;
     // Yazılar haritaya kutuyla değil, yukarıdan inen karartıyla oturur.
     begin_panel("tarih", ImVec2(x, 0), ImVec2(panel, height));
     ImDrawList* list = ImGui::GetWindowDrawList();
@@ -633,13 +651,15 @@ void show_header() {
     const float date_middle = corner ? kMargin + 6 + 22 + date_width / 2 : middle;
     text(list, font, ImVec2(middle, top + (large->FontSize - font->FontSize) / 2), kText, hijri, 0.5f);
 
+    text(list, fonts.body, ImVec2(date_middle, day_top), kAccent, kDays[now.weekday], 0.5f);
+
     ImGui::SetCursorPos(ImVec2(0, top));
     ImGui::InvisibleButton("hicri", ImVec2(panel, date_top - 10 - top));
     if (ImGui::IsItemHovered()) {
         tooltip(kHijriMonths[now.hijri.month - 1], {{"İçtima", date_text(now.month.conjunction)},
                                                     {"Hilalin ilk görünüşü", date_text(now.month.first_visibility)}});
     }
-    const float hit = height - date_top + 10, arrow = date_width / 2 + (corner ? 16 : 28);
+    const float hit = fonts.body->FontSize + 20, arrow = date_width / 2 + (corner ? 16 : 28);
     bool hovered;
     if (tap_area("miladi", ImVec2(date_middle - date_width / 2 - 4, date_top - 10), ImVec2(date_width + 8, hit), hovered)) ImGui::OpenPopup("takvim");
     text(list, fonts.body, ImVec2(date_middle, date_top), hovered ? kAccent : kDim, date, 0.5f);
@@ -661,8 +681,8 @@ void show_header() {
 
 // Üstteki yazıların arkasındaki karartı; haritanın çizim listesine
 void draw_shade(ImDrawList* list) {
-    const float solid = layout.shape == Layout::Shape::Short ? 24 : layout.header * 0.55f;
-    const float end = layout.shape == Layout::Shape::Short ? 98 : layout.header + 22, w = layout.display.x;
+    const float solid = layout.shape == Layout::Shape::Short ? 50 : layout.header * 0.7f;
+    const float end = layout.shape == Layout::Shape::Short ? 112 : layout.header + 22, w = layout.display.x;
     const ImU32 dark = (kInk & 0x00FFFFFF) | 226u << IM_COL32_A_SHIFT, clear = kInk & 0x00FFFFFF;
     list->AddRectFilled(ImVec2(0, 0), ImVec2(w, solid), dark);
     list->AddRectFilledMultiColor(ImVec2(0, solid), ImVec2(w, end), dark, dark, clear, clear);

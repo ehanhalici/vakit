@@ -46,7 +46,7 @@ Ay, hilalin dünyanın herhangi bir yerinde ilk görülebildiği akşama göre b
 
 2022-2035 arasındaki 174 ay başının tamamı Diyanet takvimiyle aynıdır. Bunlardan ikisi (Zilkade 1444 ve Zilhicce 1453) bu kurala uymadığı için resmî tarihiyle ayrıca kaydedilmiştir.
 
-Hicri gün gece yarısı değil, akşam vaktinde değişir.
+Hicri tarih ve gün adı gece yarısı değil, akşam vaktinde değişir: perşembe akşamı girince cuma yazar.
 
 ### Harita ve yerler
 
