@@ -15,6 +15,12 @@ using namespace vakit;
 
 namespace {
 
+constexpr double kEstimation = 44.385;  // takdirin başladığı enlem
+
+// Fada N'Gourma (Burkina Faso) 0,358° doğudadır; Diyanet 0,358° batı için hesaplıyor ve
+// bütün vakitler 3 dakika kayıyor. Boylamın işareti çevrilince fark kalmıyor.
+constexpr const char* kWrongLongitude = "12262";
+
 constexpr const char* kPrayers[] = {"imsak", "gunes", "ogle", "ikindi", "aksam", "yatsi"};
 constexpr double PrayerTimes::*kFields[] = {&PrayerTimes::imsak,  &PrayerTimes::gunes,
                                             &PrayerTimes::ogle,   &PrayerTimes::ikindi,
@@ -77,7 +83,7 @@ int minutes(double seconds) { return int(std::lround(seconds / 60)); }
 
 // Güney yarımkürede alamet oluşmayınca tabloya 00:00 yazılıyor.
 bool unpublished(const Location& location, const Entry& entry, int prayer) {
-    return location.latitude < -44.5 && entry.published[0] == 0 &&
+    return location.latitude < -kEstimation && entry.published[0] == 0 &&
            (prayer == 0 || (prayer == 5 && entry.published[5] == 0));
 }
 
@@ -91,7 +97,7 @@ bool wrong_zone(const PrayerTimes& times, const Entry& entry) {
     return true;
 }
 
-// 44,5° güneyinde de 16° kullanılan ülkelerde bu kural sonradan geldi: Toronto'nun
+// Takdir bölgesinin güneyinde de 16° kullanılan ülkelerde bu kural sonradan geldi: Toronto'nun
 // Mayıs 2022 tablosunda yatsı hâlâ 17°. 2023 öncesinin yatsısı 17° ile sınanır.
 constexpr int kCurrentRuleYear = 2023;
 
@@ -130,6 +136,7 @@ Location fit(Location location, const std::string& country, const std::vector<En
 
 PlaceResult compare(const Row& place, const std::vector<const Row*>& rows) {
     Location location{number(place, "latitude"), number(place, "longitude")};
+    if (place.at("id") == kWrongLongitude) location.longitude *= -1;
     const std::string& country = place.at("code");
     auto entries = parse(rows);
     PrayerCalendar calendar(location, country);
@@ -201,14 +208,15 @@ int main(int argc, char**) {
     for (size_t j = 0; j < places.size(); ++j) {
         const Row& place = places[j];
         const PlaceResult& result = results[j];
-        bool estimated = std::fabs(number(place, "latitude")) > 44.5;
-        std::string group = place.at("group") == "rule"
-                                ? "kuralın çıkarıldığı yerler"
-                                : place.at("group") == "edge" ? "sınır durumları" : "rasgele yerler";
-        by_group[group + (estimated ? ", takdir" : ", 44,5° altı")].add(result.all);
+        bool estimated = std::fabs(number(place, "latitude")) > kEstimation;
+        std::string group = place.at("group") == "rule"      ? "kuralın çıkarıldığı yerler"
+                            : place.at("group") == "edge"    ? "sınır durumları"
+                            : place.at("group") == "country" ? "kalan her ülkeden bir yer"
+                                                             : "rasgele yerler";
+        by_group[group + (estimated ? ", takdir" : ", 44,4° altı")].add(result.all);
         for (auto& [year, tally] : result.by_year) by_year[year].add(tally);
         for (int p = 0; p < 6; ++p) by_prayer[kPrayers[p]].add(result.by_prayer[p]);
-        std::string zone = estimated ? "takdir bölgesi" : "44,5° altı";
+        std::string zone = estimated ? "takdir bölgesi" : "44,4° altı";
         summary[zone + ", GeoNames koordinatı"].add(result.all);
         summary[zone + ", uydurulmuş koordinat"].add(result.fitted);
         old_yatsi.add(result.old_yatsi);
@@ -234,13 +242,13 @@ int main(int argc, char**) {
     std::printf("  Diyanet'in 00:00 yazdığı (vakit yok) %d değer karşılaştırılmadı\n", unpublished);
 
     // Eşikler ölçülen düzeyin hemen altındadır; amaç gerilemeyi yakalamak.
-    const Tally &low = summary["44,5° altı, GeoNames koordinatı"],
-                &low_fitted = summary["44,5° altı, uydurulmuş koordinat"],
+    const Tally &low = summary["44,4° altı, GeoNames koordinatı"],
+                &low_fitted = summary["44,4° altı, uydurulmuş koordinat"],
                 &north = summary["takdir bölgesi, GeoNames koordinatı"],
                 &north_fitted = summary["takdir bölgesi, uydurulmuş koordinat"];
-    check(low.within_one == low.total, "44,5° altında 1 dakikayı aşan fark: %+d dk", low.worst);
-    check(low.exact_percent() > 93, "44,5° altı birebir %.2f%%", low.exact_percent());
-    check(low_fitted.exact_percent() > 98, "44,5° altı, uydurulmuş %.2f%%", low_fitted.exact_percent());
+    check(low.within_one == low.total, "44,4° altında 1 dakikayı aşan fark: %+d dk", low.worst);
+    check(low.exact_percent() > 93, "44,4° altı birebir %.2f%%", low.exact_percent());
+    check(low_fitted.exact_percent() > 98, "44,4° altı, uydurulmuş %.2f%%", low_fitted.exact_percent());
     check(north.within_percent() > 98.5, "takdir ±1 dk %.2f%%", north.within_percent());
     check(north_fitted.within_percent() > 99.9, "takdir, uydurulmuş ±1 dk %.2f%%",
           north_fitted.within_percent());

@@ -35,7 +35,7 @@ SITE = "https://namazvakitleri.diyanet.gov.tr"
 ARCHIVE = "https://web.archive.org"
 GEONAMES = "https://download.geonames.org/export/dump/"
 SEED = 1448
-TAKDIR_LATITUDE = 44.5
+TAKDIR_LATITUDE = 44.385
 ARCHIVE_YEARS = range(2021, 2027)
 # Diyanet 45. enlemin kuzeyinde bugünkü kurala 2023 takvimiyle geçti.
 TAKDIR_FIRST_YEAR = 2023
@@ -60,7 +60,12 @@ RULE_PLACES = ["9541", "9206", "11002", "14096", "15702", "15689", "14694", "161
 # enlem, 60. enlem, ülkeye göre yatsı açısı.
 EDGE_PLACES = ["16182", "12821", "8753", "11195", "11201", "16710", "14364", "12874",
                "15650", "14788", "14262", "13415", "9099", "16129", "14908", "15952",
-               "16228", "13702", "11986", "12377"]
+               "16228", "13702", "11986", "12377",
+               # takdirin başladığı enlemin iki yanı: Rodez, Ravenna, Bologna
+               "13343", "14659", "14691"]
+# Yatsı açısı ülkeye bağlı olduğundan geri kalan her ülkeden de bir yer alınır; tabloyu
+# büyütmesin diye her 10 günde bir gün.
+COUNTRY_DAY_STEP = 10
 
 # Diyanet'in İngilizce ülke adı -> ISO kodu (GeoNames'te farklı yazılanlar).
 COUNTRY_ALIASES = {
@@ -188,6 +193,18 @@ def choose_current(places):
     return chosen
 
 
+def choose_countries(places, chosen):
+    """Seçilenlerde bulunmayan her ülkeden bir yer; varsa takdir bölgesinin güneyinden."""
+    generator = random.Random(SEED)
+    by_country = collections.defaultdict(list)
+    for place in sorted(places, key=lambda place: int(place.id)):
+        by_country[place.country].append(place)
+    for country in {place.country for place in chosen}:
+        by_country.pop(country, None)
+    return [generator.choice([p for p in found if abs(p.latitude) < TAKDIR_LATITUDE] or found)
+            for _, found in sorted(by_country.items())]
+
+
 def parse_tables(page):
     """Sayfadaki bütün tablolardan {tarih: [altı vakit]}."""
     days = {}
@@ -298,7 +315,12 @@ def main():
         chosen += [by_id[i] for i in RULE_PLACES + EDGE_PLACES if i in by_id]
         for place, days in zip(chosen, pool.map(current_days, chosen)):
             add(place, days)
-    print(f"Güncel tablo: {len(chosen)} yer, {len(rows)} gün")
+        countries = choose_countries(places, chosen)
+        for place, days in zip(countries, pool.map(current_days, countries)):
+            add(place, {day: times for day, times in days.items()
+                        if day.toordinal() % COUNTRY_DAY_STEP == 0})
+    country_ids = {place.id for place in countries}
+    print(f"Güncel tablo: {len(chosen)} + {len(countries)} yer, {len(rows)} gün")
 
     jobs = choose_archived(places, archive_index())
     print(f"Arşiv: {len({job[0].id for job in jobs})} yer, {len(jobs)} kopya")
@@ -313,7 +335,8 @@ def main():
         writer.writerow([*Place._fields, "group"])
         for place in sorted(used.values(), key=lambda place: int(place.id)):
             group = ("rule" if place.id in RULE_PLACES else
-                     "edge" if place.id in EDGE_PLACES else "random")
+                     "edge" if place.id in EDGE_PLACES else
+                     "country" if place.id in country_ids else "random")
             writer.writerow([*place, group])
     with (DATA / "diyanet.csv").open("w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")

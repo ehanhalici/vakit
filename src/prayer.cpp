@@ -24,10 +24,13 @@ constexpr double kIkindiMargin = 4 * kMinute;
 constexpr double kAksamMargin = 7 * kMinute;
 
 // Takdir
-constexpr double kEstimationLatitude = 44.5;
-// Hem 44,5° kuzeyinde hem güneyinde yeri olup tamamında 16° kullanılan ülkeler.
-// 2027 tablolarında 56 ülkeden birer yer ölçülerek bulundu. Kuzeyde küçük bir ucu
-// olan Japonya 17° kullanıyor.
+// Yayımlanan tablolardan: takdir 44,382°'de yok (Mali Zvornik), 44,387°'de var (Cuneo).
+// Gündönümünde 16°'lik gerçek yatsı da takdirî yatsıyı bu enlemde (44,39°) geçmeye başlar;
+// daha güneyde zaten ondan erkendir.
+constexpr double kEstimationLatitude = 44.385;
+// Bu enlemin hem kuzeyinde hem güneyinde yeri olup tamamında 16° kullanılan ülkeler.
+// Diyanet'in listesindeki bütün ülkelerden birer yer 2027 tablolarıyla ölçülerek bulundu.
+// Kuzeyde küçük bir ucu olan Japonya ile Özbekistan güneyde 17° kullanıyor.
 constexpr std::string_view kNorthernCountries[] = {"BA", "CA", "CN", "FR", "HR", "IT",
                                                    "KZ", "MN", "RO", "RS", "RU", "US"};
 constexpr double kShortest = 5 * kHour;            // en kısa gündüz ve gece

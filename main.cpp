@@ -136,6 +136,12 @@ std::string date_text(double time) {
 
 std::string event_text(const std::optional<double>& time) { return time ? clock_text(*time) : "yok"; }
 
+std::string event_text(const std::vector<double>& times) {
+    std::string text;
+    for (double time : times) text += (text.empty() ? "" : ", ") + clock_text(time);
+    return text.empty() ? "yok" : text;
+}
+
 std::string event_text(const SunEvent& event) {
     return event.status == EventStatus::Occurs ? clock_text(event.time) : "yok";
 }
@@ -239,9 +245,13 @@ void calculate_day(Date date) {
     day.date = date;
     day.offset = double(noon.tm_gmtoff);
     day.start = unix_time(date) - day.offset;
+    // Saatin değiştiği gün 24 saat değildir; Ay olayları günün gerçek uçları arasında aranır.
+    tm midnight = noon, next = noon;
+    midnight.tm_hour = next.tm_hour = 0, midnight.tm_isdst = next.tm_isdst = -1, ++next.tm_mday;
+    const double first = double(mktime(&midnight)), last = double(mktime(&next));
     // Birbirinden bağımsız ve onar milisaniyelik hesaplar; tıklama beklemesin.
     auto sun = std::async(std::launch::async, [&] { return sun_events(date, spot.location, day.offset); });
-    auto moon = std::async(std::launch::async, [&] { return moon_events(date, spot.location, day.offset); });
+    auto moon = std::async(std::launch::async, [&] { return moon_events(first, last, spot.location); });
     auto solar = std::async(std::launch::async, [&] { return solar_prayer_times(date, spot.location, spot.country, day.offset); });
     day.diyanet = calendar->times(date, day.offset);
     day.tomorrow = calendar->times(utc_date(unix_time(date) + kDay), day.offset);
@@ -406,9 +416,9 @@ void moon_tooltip() {
                              {"Yaş", format("%.1f gün", (selected_time - now.last_new_moon) / kDay)},
                              {"Yükseklik", format("%.2f°", now.moon.apparent_altitude)},
                              {"Yön", format("%.2f°", now.moon.azimuth)},
-                             {"Doğuş", event_text(day.moon.rise)},
+                             {"Doğuş", event_text(day.moon.rises)},
                              {"Tepe", event_text(day.moon.transit)},
-                             {"Batış", event_text(day.moon.set)},
+                             {"Batış", event_text(day.moon.sets)},
                              {"Uzaklık", format("%.0f km", now.moon.distance_km)}};
     const char* const names[] = {"Yeni ay", "İlk dördün", "Dolunay", "Son dördün"};
     int order[] = {0, 1, 2, 3};

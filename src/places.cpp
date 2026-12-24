@@ -83,7 +83,6 @@ T take(std::string_view& data) {  // küçük uçlu; hedef platformların hepsi 
     return value;
 }
 
-// Çift-tek kuralı; ülke delikleri de halka olduğundan kendiliğinden düşer.
 void bound(const World::Point* points, std::size_t count, World::Point& low, World::Point& high) {
     low = high = points[0];
     for (std::size_t i = 1; i < count; ++i) {
@@ -130,6 +129,7 @@ void find_detail(const World::Point* points, std::size_t count, float* detail) {
     }
 }
 
+// Nokta halkanın içinde mi? Çift-tek kuralı.
 bool crosses(const World::Ring& ring, float latitude, float longitude) {
     if (latitude < ring.low.latitude || latitude > ring.high.latitude ||
         longitude > ring.high.longitude) return false;

@@ -3,9 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <mutex>
 
+#include "../src/internal.hpp"
 #include "check.hpp"
-#include "sofa.h"
 
 using namespace vakit;
 
@@ -61,11 +62,13 @@ void test_phase() {
     double worst_elongation = 0, worst_distance = 0, worst_light = 0;
     auto rows = read_csv("tests/data/horizons_phase.csv");
     for (const Row& row : rows) {
-        double tai, tai_fraction, utc, utc_fraction;
-        double jd = number(row, "jd_tt"), day = std::floor(jd - 0.5) + 0.5;
-        iauTttai(day, jd - day, &tai, &tai_fraction);
-        iauTaiutc(tai, tai_fraction, &utc, &utc_fraction);
-        auto phase = moon_phase(((utc - 2440587.5) + utc_fraction) * 86400);
+        const double jd = number(row, "jd_tt");
+        double time = (jd - internal::kUnixEpochJd) * 86400;
+        for (int i = 0; i < 3; ++i) {  // TT'si jd olan an
+            auto tt = internal::utc_to_tt(internal::to_jd(time));
+            time -= ((tt.day - jd) + tt.fraction) * 86400;
+        }
+        auto phase = moon_phase(time);
         double elongation = std::fabs(phase.elongation - number(row, "elongation")) * 3600;
         double distance = std::fabs(phase.distance_km - number(row, "distance_km"));
         double light = std::fabs(phase.illuminated * 100 - number(row, "illuminated_percent"));
@@ -87,9 +90,13 @@ void test_usno() {
     for (const Row& row : read_csv("tests/data/usno_moon.csv")) {
         Date date = parse_date(row.at("date"));
         double offset = number(row, "utc_offset") * 3600;
-        MoonEvents events = moon_events(date, location_of(row), offset);
+        double start = unix_time(date) - offset;
+        MoonEvents events = moon_events(start, start + 86400, location_of(row));
+        auto first = [](const std::vector<double>& times) {
+            return times.empty() ? std::nullopt : std::optional<double>(times.front());
+        };
         const std::pair<const char*, std::optional<double>> expected[] = {
-            {"rise", events.rise}, {"transit", events.transit}, {"set", events.set}};
+            {"rise", first(events.rises)}, {"transit", events.transit}, {"set", first(events.sets)}};
         for (auto& [name, event] : expected) {
             const std::string& text = row.at(name);
             const char *day = row.at("date").c_str(), *latitude = row.at("latitude").c_str();
@@ -166,17 +173,74 @@ void test_consistency() {
     // Kutup çevresinde Ay günlerce batmaz veya doğmaz.
     int up = 0, down = 0;
     for (int day = 1; day <= 28; ++day) {
-        MoonEvents events = moon_events({2026, 2, day}, {78.22, 15.65}, 3600);
-        if (!events.rise && !events.set) ++(events.up_at_start ? up : down);
+        double start = unix_time({2026, 2, day}) - 3600;
+        MoonEvents events = moon_events(start, start + 86400, {78.22, 15.65});
+        if (events.rises.empty() && events.sets.empty()) ++(events.up_at_start ? up : down);
     }
     check(up > 3 && down > 3, "78° kuzeyde şubatta batmayan %d, doğmayan %d gün", up, down);
 }
 
-// Tepe noktasında Ay başucundadır; paralaks orada yok denecek kadar azdır.
+// Yüksek enlemde bir günde iki doğuş veya iki batış. Saatler USNO'dan, 72 güney, 0 doğu (UTC).
+void test_two_events() {
+    const struct {
+        Date date;
+        std::vector<double> rises, sets;  // günün dakikası
+    } days[] = {{{2026, 1, 6}, {50, 1421}, {289}},
+                {{2026, 12, 3}, {30, 1435}, {916}},
+                {{2026, 12, 16}, {635}, {24, 1432}},
+                {{2026, 12, 28}, {3, 1404}, {495}}};
+    for (const auto& day : days) {
+        const double start = unix_time(day.date);
+        MoonEvents events = moon_events(start, start + 86400, {-72, 0});
+        auto same = [&](const std::vector<double>& ours, const std::vector<double>& expected) {
+            if (ours.size() != expected.size()) return false;
+            for (std::size_t i = 0; i < ours.size(); ++i) {
+                if (std::fabs(ours[i] - start - expected[i] * 60) > 32) return false;
+            }
+            return true;
+        };
+        check(same(events.rises, day.rises) && same(events.sets, day.sets),
+              "%d-%02d-%02d: iki doğuş veya batış", day.date.year, day.date.month, day.date.day);
+    }
+
+    // Ay'ın birkaç dakika görünüp battığı günler: bütün günün 20 sn'lik taramasıyla aynı sonuç.
+    int short_visits = 0;
+    std::mutex mutex;
+    parallel_for(120, [&](std::size_t i) {
+        const double start = unix_time({2026, 1, 1}) + double(i) * 86400;
+        // O gün meridyende üst kenarı ufku ancak 0,005 derece aşan enlem.
+        auto top = [&](double latitude) {
+            MoonEvents events = moon_events(start, start + 86400, {latitude, 0});
+            if (!events.transit) return std::nan("");
+            MoonPosition moon = moon_position(*events.transit, {latitude, 0});
+            return moon.altitude + moon.semidiameter + 34.0 / 60;
+        };
+        double low = 45, high = 89;
+        if (!(top(low) > 0) || !(top(high) < 0)) return;
+        for (int k = 0; k < 24; ++k) (top((low + high) / 2) > 0.005 ? low : high) = (low + high) / 2;
+        const Location location{low, 0};
+        MoonEvents events = moon_events(start, start + 86400, location);
+        std::size_t rises = 0, sets = 0;
+        bool up = events.up_at_start;
+        for (double time = start + 20; time <= start + 86400; time += 20) {
+            MoonPosition moon = moon_position(time, location);
+            bool now = moon.altitude + moon.semidiameter + 34.0 / 60 > 0;
+            rises += now && !up, sets += up && !now, up = now;
+        }
+        check(events.rises.size() == rises && events.sets.size() == sets,
+              "gün %zu enlem %.3f: kısa görünme %zu/%zu, tarama %zu/%zu", i, low, events.rises.size(),
+              events.sets.size(), rises, sets);
+        std::lock_guard<std::mutex> lock(mutex);
+        short_visits += rises > 0;
+    });
+    check(short_visits > 20, "kısa görünme az sınandı: %d", short_visits);
+}
+
+// Tepe noktasında Ay başucundadır.
 void test_overhead() {
     for (double time = unix_time({2024, 1, 1}); time < unix_time({2027, 1, 1}); time += 3.37 * 86400) {
         double altitude = moon_position(time, sublunar_point(time)).altitude;
-        check(altitude > 89.99, "%.0f: tepe noktasında Ay %.4f derece", time, altitude);
+        check(altitude > 89.999, "%.0f: tepe noktasında Ay %.4f derece", time, altitude);
     }
 }
 
@@ -187,6 +251,7 @@ int main() {
     test_phase();
     test_usno();
     test_consistency();
+    test_two_events();
     test_overhead();
     return report("test_moon");
 }

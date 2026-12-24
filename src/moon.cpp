@@ -1,5 +1,6 @@
 #include "moon.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "internal.hpp"
@@ -110,10 +111,11 @@ PhaseName phase_name(const MoonPhase& phase) {
 
 double moon_phase_time(double near, double longitude) {
     double time = near;
-    for (int i = 0; i < 8; ++i) {
+    // Ay'ın hızı ortalamadan en çok beşte bir ayrılır; her adımda hata o kadar küçülür.
+    for (int i = 0; i < 20; ++i) {
         double step = wrap_degrees(longitude - moon_phase(time).longitude) / 360 * kSynodicMonth;
         time += step;
-        if (std::fabs(step) < 1e-2) break;
+        if (std::fabs(step) < 1e-3) break;
     }
     return time;
 }
@@ -130,29 +132,41 @@ double previous_moon_phase(double before, double longitude) {
     return time <= before ? time : moon_phase_time(time - kSynodicMonth, longitude);
 }
 
-MoonEvents moon_events(Date date, const Location& location, double utc_offset,
+MoonEvents moon_events(double start, double end, const Location& location,
                        const EarthOrientation& earth) {
     constexpr double kStep = 600;
-    auto position = [&](double time) { return moon_position(time, location, {}, earth); };
-    auto limb = [](const MoonPosition& moon) {
-        return moon.altitude + moon.semidiameter + kHorizonRefraction;
+    // İki örnek arasında yükseklik, uçları birleştiren doğrudan en çok bu kadar ayrılır:
+    // saat açısının ivmesi, derece/s^2, çarpı aralığın karesinin sekizde biri.
+    constexpr double kBulge = DR2D * 7.2921e-5 * 7.2921e-5 / 8;
+    struct Sample {
+        double time, limb, hour_angle;  // limb: üst kenarın ufuktan yüksekliği
     };
-    auto upper_limb = [&](double time) { return limb(position(time)); };
-    auto hour_angle = [&](double time) { return position(time).hour_angle; };
+    auto sample = [&](double time) {
+        MoonPosition moon = moon_position(time, location, {}, earth);
+        return Sample{time, moon.altitude + moon.semidiameter + kHorizonRefraction, moon.hour_angle};
+    };
+    auto upper_limb = [&](double time) { return sample(time).limb; };
+    auto hour_angle = [&](double time) { return sample(time).hour_angle; };
 
-    const double start = unix_time(date) - utc_offset;
-    MoonPosition last = position(start);
-    MoonEvents events{{}, {}, {}, limb(last) > 0};
-    for (double time = start; time < start + kDay; time += kStep) {
-        MoonPosition next = position(time + kStep);
-        if (limb(last) <= 0 && limb(next) > 0 && !events.rise) {
-            events.rise = root(upper_limb, time, time + kStep);
+    Sample last = sample(start);
+    MoonEvents events{{}, {}, {}, last.limb > 0};
+    // Yüksek enlemde Ay birkaç dakikalığına doğup batabilir. Uçların ikisi de aynı yanda ama
+    // ufka yakınsa aralık, arada geçiş olamayacağı anlaşılana dek bölünür.
+    auto find_horizon = [&](auto& self, const Sample& a, const Sample& b) -> void {
+        const double span = b.time - a.time;
+        if ((a.limb > 0) != (b.limb > 0)) {
+            (b.limb > 0 ? events.rises : events.sets).push_back(root(upper_limb, a.time, b.time));
+        } else if (span > 1 && std::min(std::fabs(a.limb), std::fabs(b.limb)) < kBulge * span * span) {
+            const Sample middle = sample((a.time + b.time) / 2);
+            self(self, a, middle);
+            self(self, middle, b);
         }
-        if (limb(last) > 0 && limb(next) <= 0 && !events.set) {
-            events.set = root(upper_limb, time, time + kStep);
-        }
+    };
+    while (last.time < end) {
+        const Sample next = sample(std::min(last.time + kStep, end));
+        find_horizon(find_horizon, last, next);
         if (last.hour_angle <= 0 && next.hour_angle > 0 && next.hour_angle < 90) {
-            events.transit = root(hour_angle, time, time + kStep);
+            events.transit = root(hour_angle, last.time, next.time);
         }
         last = next;
     }

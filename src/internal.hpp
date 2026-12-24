@@ -12,8 +12,10 @@ struct Jd {  // SOFA'nın iki parçalı tarihi
     double day, fraction;
 };
 
+// 1960 öncesinde UTC yoktu; orada Unix zamanı UT1 sayılır ve TT ondan Delta T ile bulunur.
 Jd to_jd(double time);  // UTC
 Jd utc_to_tt(Jd utc);
+Jd utc_to_ut1(Jd utc, double dut1);
 double wrap_degrees(double angle);  // (-180, 180]
 
 struct Direction {
@@ -30,7 +32,7 @@ void to_cirs(const Direction& direction, const iauASTROM& astrom, double* ra, do
 
 Direction sun_direction(Jd tt, const iauASTROM& astrom);
 
-// Yer merkezinden görünen doğrultunun yeryüzünde tam tepede olduğu nokta.
+// Yer merkezinden görünen cismin yeryüzünde tam tepede olduğu nokta.
 Location overhead_point(const Direction& direction, const iauASTROM& astrom, Jd utc);
 
 // Yüzeydeki gözlemci için astrom; kırılma uygulanmaz.

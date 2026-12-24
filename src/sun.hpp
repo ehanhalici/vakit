@@ -22,6 +22,8 @@ struct Atmosphere {
 
 // Yerin dönüşünün modellenemeyen kısmı (IERS bültenleri). Sıfır bırakılırsa
 // saat açısı en çok 0,9 saniye, kutup doğrultusu yaklaşık 0,5" hatalı olur.
+// Artık saniyeler SOFA'nın iauDat tablosundandır: IERS Bülten C 72'ye göre 2026 sonuna
+// kadar değişiklik yok. Uzak gelecekte UTC'nin yerin dönüşünden sapması bilinemez.
 struct EarthOrientation {
     double dut1 = 0;     // UT1-UTC, saniye
     double polar_x = 0;  // yay saniyesi

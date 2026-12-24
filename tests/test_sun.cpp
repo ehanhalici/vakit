@@ -1,4 +1,5 @@
-#include "../src/sun.hpp"
+#include "../src/internal.hpp"
+#include "../src/moon.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -60,6 +61,45 @@ void test_position() {
                 rows.size(), worst_altitude, worst_azimuth, worst_without_dut1);
 }
 
+// Horizons, 1905-2090: yer dönüş verisi verilmeden. UTC'nin bulunmadığı 1960 öncesinde
+// asıl sınanan, TT-UT farkıdır (Delta T).
+void test_eras() {
+    std::map<std::string, double> worst;
+    double worst_delta_t = 0;
+    for (const Row& row : read_csv("tests/data/horizons_eras.csv")) {
+        double time = number(row, "unix_time"), altitude = number(row, "altitude");
+        bool sun = row.at("body") == "10", before_utc = time < unix_time({1960, 1, 1});
+        double ours = sun ? sun_position(time, location_of(row)).altitude
+                          : moon_position(time, location_of(row)).altitude;
+        double difference = std::fabs(ours - altitude) * 3600;
+        double& w = worst[before_utc ? "1960 öncesi" : "sonrası"];
+        w = std::max(w, difference);
+        // UTC döneminde UT1-UTC en çok 0,9 sn, yani 13,5" yazar.
+        check(difference < (before_utc ? 1 : 13.5), "Horizons %s t=%.0f: %.2f\"",
+              sun ? "güneş" : "Ay", time, difference);
+        auto utc = internal::to_jd(time), tt = internal::utc_to_tt(utc);
+        double delta_t = ((tt.day - utc.day) + (tt.fraction - utc.fraction)) * 86400;
+        worst_delta_t = std::max(worst_delta_t, std::fabs(delta_t - number(row, "delta_t")));
+    }
+    check(worst_delta_t < 1.5, "TT-UT farkı %.2f sn", worst_delta_t);
+    std::printf("  Horizons 1905-2090, güneş ve Ay: 1960 öncesinde en büyük fark %.2f\", sonrasında "
+                "%.1f\"; TT-UT en çok %.1f sn farklı\n",
+                worst["1960 öncesi"], worst["sonrası"], worst_delta_t);
+}
+
+// Gece yarısının hemen altındaki an, bölmenin yuvarlanması yüzünden yarına kaymamalı.
+void test_midnight() {
+    int rounded = 0;
+    for (int day = 0; day < 60000; ++day) {
+        double time = std::nextafter(day * 86400.0, -1);
+        if (std::floor(time / 86400) != day) continue;  // yalnız yuvarlananlar
+        ++rounded;
+        double jump = sun_position(time, {41, 29}).altitude - sun_position(time - 0.01, {41, 29}).altitude;
+        check(std::fabs(jump) < 1e-3, "%d. günün gece yarısı: %.4f derece sıçrama", day, jump);
+    }
+    check(rounded > 0, "gece yarısı yuvarlaması sınanmadı");
+}
+
 // USNO dakika tabloları.
 void test_events() {
     int compared = 0;
@@ -113,6 +153,13 @@ void test_crossing_consistency() {
                 check((event.time < transit) == (side == Side::Morning), "olay yanlış tarafta");
             }
         }
+        // Alt geçişte ufka neredeyse teğet: küçük yükseklik hatası büyük zaman hatası demektir.
+        double lowest = sun_position(transit - 43200, location).altitude;
+        for (double above : {1e-6, 1e-7}) {
+            SunEvent event = sun_crossing(transit, location, lowest + above, Side::Morning);
+            check(std::fabs(sun_position(event.time, location).altitude - lowest - above) < 2e-8,
+                  "enlem %.0f: teğet geçiş", latitude);
+        }
     }
 }
 
@@ -158,7 +205,7 @@ void test_date_line() {
 void test_overhead() {
     for (double time = unix_time({2024, 1, 1}); time < unix_time({2027, 1, 1}); time += 9.37 * 86400) {
         double altitude = sun_position(time, subsolar_point(time)).altitude;
-        check(altitude > 89.99, "%.0f: tepe noktasında güneş %.4f derece", time, altitude);
+        check(altitude > 89.999, "%.0f: tepe noktasında güneş %.4f derece", time, altitude);
     }
 }
 
@@ -166,6 +213,8 @@ void test_overhead() {
 
 int main() {
     test_position();
+    test_eras();
+    test_midnight();
     test_events();
     test_crossing_consistency();
     test_regressions();

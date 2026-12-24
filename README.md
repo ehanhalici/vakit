@@ -10,7 +10,7 @@ Haritada Güneş ve Ay o an tam tepede oldukları noktada durur; çizgiler önle
 
 ### Güneş ve Ay
 
-Konumlar, Uluslararası Astronomi Birliği'nin SOFA kütüphanesiyle hesaplanır. Ay'ın konumu ayrıca NASA JPL verisiyle düzeltilir (1900-2100). Sonuçlar NASA JPL Horizons ile karşılaştırıldığında fark yaklaşık 1 yay saniyesidir; bu, dolunayın görünen çapının 1800'de biri kadardır.
+Konumlar, Uluslararası Astronomi Birliği'nin SOFA kütüphanesiyle hesaplanır. Ay'ın konumu ayrıca NASA JPL verisiyle düzeltilir (1900-2100). Sonuçlar NASA JPL Horizons ile karşılaştırıldığında fark yaklaşık 1 yay saniyesidir; bu, dolunayın görünen çapının 1800'de biri kadardır. Yerin dönüşündeki önceden bilinemeyen düzensizlik, saatlere en çok 1 saniye ekler.
 
 ### Namaz vakitleri
 
@@ -25,16 +25,16 @@ Diyanet'in açıkladığı açılar ve temkin süreleri kullanılır:
 | Akşam | batış | 7 dk sonra |
 | Yatsı | ufkun 17° altında | yok |
 
-Yatsı, kuzeyde 44,5° enleminin üstünde ve bazı ülkelerde 16° ile hesaplanır. Yazın gecenin tam kararmadığı yerlerde Diyanet'in takdir yöntemi uygulanır. Diyanet'in yayımlamadığı yuvarlama gibi ayrıntılar, vakit tablolarından çıkarılmıştır.
+Yatsı, kuzeyde 44,4° enleminin üstünde ve bazı ülkelerde 16° ile hesaplanır. Yazın gecenin tam kararmadığı yerlerde Diyanet'in takdir yöntemi uygulanır. Diyanet'in yayımlamadığı yuvarlama gibi ayrıntılar, vakit tablolarından çıkarılmıştır.
 
 Bir vaktin üstüne gelince, Diyanet'in verdiği saat ile olayın gökte gerçekleştiği an arasındaki fark görünür.
 
-50 ülkedeki 131 yerin 2021-2027 tablolarından alınan yaklaşık 258 bin vakitle karşılaştırıldı:
+189 ülkedeki 274 yerin 2021-2027 tablolarından alınan yaklaşık 296 bin vakitle karşılaştırıldı:
 
 | Enlem | Birebir aynı | En çok 1 dakika farklı |
 |---|---|---|
-| 44,5° altı | %94,4 | %100 |
-| 44,5° üstü | %92,1 | %99,0 |
+| 44,4° altı | %94,4 | %100 |
+| 44,4° üstü | %92,4 | %99,1 |
 
 Farkların çoğu, Diyanet'in kullandığı koordinatları yayımlamamasından kaynaklanır. Kutuplara yakın yerlerde bazı günler fark daha büyük olabilir.
 

@@ -4,6 +4,7 @@
   tests/data/horizons.csv       güneş, yeryüzünden
   tests/data/horizons_moon.csv  Ay, aynı yer ve anlarda
   tests/data/horizons_phase.csv Ay, yer merkezinden, 1900-2100
+  tests/data/horizons_eras.csv  güneş (10) ve Ay (301), rasgele yerlerden, 1905-2090
 
 DUT1 (UT1-UTC) ve kutup hareketi IERS'ten alınır; böylece test, güneş
 modelinin hatasını yer dönüşünün tahmin edilemeyen kısmından ayırabilir.
@@ -23,6 +24,8 @@ IERS = "https://datacenter.iers.org/data/csv/finals2000A.all.csv"
 UNIX_EPOCH_JD, UNIX_EPOCH_MJD = 2440587.5, 40587
 SAMPLES = 40
 PHASE_SAMPLES = 400
+ERAS = [(2416846, 2435108), (2436935, 2447892), (2448623, 2461400), (2461410, 2484400)]  # JD
+ERA_SITES, ERA_SAMPLES = 4, 40
 FIRST_DAY, LAST_DAY = 8035, 20680  # 1992-01-01 .. 2026-08-15
 
 SITES = [  # enlem, boylam, rakım (m)
@@ -99,7 +102,24 @@ def write(name, header, rows):
     print(f"{name}: {len(rows)} satır", flush=True)
 
 
+def write_eras():
+    """Yer dönüş verisi verilmeden; TT-UT farkı da (Delta T) sınansın diye UT ile."""
+    generator = random.Random(77)
+    rows = []
+    for first, last in ERAS:
+        for _ in range(ERA_SITES):
+            site = (round(generator.uniform(-75, 75), 3), round(generator.uniform(-180, 180), 3), 0)
+            minutes = sorted(round((generator.uniform(first, last) - UNIX_EPOCH_JD) * 1440)
+                             for _ in range(ERA_SAMPLES))
+            for body in (10, 301):
+                rows += [(body, *site[:2], minute * 60, altitude, azimuth, delta_t)
+                         for _, minute, (azimuth, altitude, _, _, delta_t, *_)
+                         in from_site(body, site, minutes, "4,20,30")]
+    write("horizons_eras.csv", "body latitude longitude unix_time altitude azimuth delta_t", rows)
+
+
 def main():
+    write_eras()
     generator = random.Random(1448)
     table = earth_orientation_table()
     jobs = [(site, sorted(generator.randrange(FIRST_DAY * 1440, LAST_DAY * 1440)

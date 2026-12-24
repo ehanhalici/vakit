@@ -21,7 +21,7 @@ void test_order() {
         double latitude, longitude;
     };
     std::vector<Place> places;
-    for (double latitude : {-66.0, -54.8, -45.0, -44.0, -20.0, 0.0, 21.4, 39.9, 44.4, 44.6, 48.6,
+    for (double latitude : {-66.0, -54.8, -45.0, -44.0, -20.0, 0.0, 21.4, 39.9, 44.3, 44.4, 48.6,
                             52.5, 59.9, 60.3, 65.0, 69.6, 72.0}) {
         for (double longitude : {-171.8, 32.9, 178.4}) places.push_back({latitude, longitude});
     }
@@ -71,7 +71,7 @@ void test_continuity() {
 // Astronomik vakitler tanımlarını tam sağlamalı; Diyanet vakti temkin çıkarılınca
 // bunlardan yalnız yuvarlama ve günlük tek konum kadar (en çok 3 dk) ayrılmalı.
 void test_solar() {
-    const double latitudes[] = {-40, -20, 0, 21.4, 39.9, 44.4};
+    const double latitudes[] = {-40, -20, 0, 21.4, 39.9, 44.3};
     std::atomic<int> worst = 0;
     parallel_for(std::size(latitudes), [&](size_t j) {
         Location location{latitudes[j], 32.9};
@@ -111,6 +111,22 @@ void test_yatsi_country() {
     check(turkey - italy >= 240 && turkey - italy <= 420, "16° ile 17° farkı %.0f sn", turkey - italy);
 }
 
+// Takdir sınırının iki yanında gündönümü yatsısı aynı olmalı: 16°'lik gerçek yatsı orada
+// takdirî yatsıyla karşılaşır. İmsak sınırda gerçekten sıçrar; Diyanet'in tablosu da öyledir.
+void test_estimation_limit() {
+    PrayerCalendar south({44.38, 12}, "IT"), north({44.39, 12}, "IT");
+    double largest = 0;
+    for (int day = 0; day < 365; ++day) {
+        Date date = day_of_year(2027, day);
+        largest = std::max(largest, std::fabs(south.times(date, 3600)->yatsi - north.times(date, 3600)->yatsi));
+    }
+    std::printf("  Takdir sınırının iki yanında yatsı farkı en çok %.0f dk\n", largest / 60);
+    PrayerTimes real = *south.times({2027, 6, 21}, 3600), estimated = *north.times({2027, 6, 21}, 3600);
+    check(!real.estimated && estimated.estimated, "takdir 44,38 ile 44,39 arasında başlamalı");
+    check(std::fabs(real.yatsi - estimated.yatsi) <= 60, "gündönümünde yatsı farkı %.0f sn",
+          real.yatsi - estimated.yatsi);
+}
+
 void test_undefined_near_pole() {
     check(!PrayerCalendar({89, 0}, "").times({2027, 12, 21}, 0), "kutup gecesinde vakit tanımsız olmalı");
     check(PrayerCalendar({82, 0}, "").times({2027, 12, 21}, 0).has_value(), "82° tanımlı olmalı");
@@ -123,6 +139,7 @@ int main() {
     test_solar();
     test_continuity();
     test_yatsi_country();
+    test_estimation_limit();
     test_undefined_near_pole();
     return report("test_prayer");
 }

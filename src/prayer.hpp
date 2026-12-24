@@ -40,13 +40,14 @@ struct PrayerTimes {  // Unix zamanı
 };
 
 // Bir yerin Diyanet takvimi: temkin ve takdir dahil, güneşin konumu her gün 00:00
-// UTC'de bir kez alınır ve sonuç en yakın dakikaya yuvarlanır. Yüksek enlemlerde bir günün vakti bütün mevsime bağlı
-// olduğundan mevsim bir kez hesaplanıp saklanır; bu yüzden aynı nesne
-// eşzamanlı iş parçacıklarından kullanılmamalıdır.
+// UTC'de bir kez alınır ve sonuç en yakın dakikaya yuvarlanır. Yüksek enlemlerde bir
+// günün vakti bütün mevsime bağlı olduğundan mevsim bir kez hesaplanıp saklanır; bu
+// yüzden aynı nesne eşzamanlı iş parçacıklarından kullanılmamalıdır.
 class PrayerCalendar {
 public:
-    // country: ISO 3166 iki harfli ülke kodu. Diyanet, toprağı 44,5° enleminin
-    // kuzeyine uzanan ülkelerin tamamında yatsıyı 17° yerine 16° ile hesaplar.
+    // country: ISO 3166 iki harfli ülke kodu. Diyanet, takdir yöntemini
+    // uyguladığı yaklaşık 44,4° enleminin kuzeyinde ve oraya uzanan ülkelerin çoğunun
+    // tamamında yatsıyı 17° yerine 16° ile hesaplar.
     // Boş bırakılırsa karar yalnızca enleme göre verilir.
     PrayerCalendar(const Location& location, std::string_view country);
 

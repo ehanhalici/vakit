@@ -1,5 +1,6 @@
 #include "sun.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "internal.hpp"
@@ -7,9 +8,45 @@
 
 namespace vakit {
 namespace internal {
+namespace {
+
+constexpr double kUtcBegins = 2436934.5;  // 1 Ocak 1960
+
+// TT-UT1, saniye. Espenak ve Meeus'un NASA'da kullanılan çokterimlileri:
+// https://eclipse.gsfc.nasa.gov/SEcat5/deltatpoly.html
+double delta_t(double year) {
+    static constexpr struct {
+        double until, origin, unit;
+        double coefficients[8];
+    } kPieces[] = {
+        {500, 0, 100, {10583.6, -1014.41, 33.78311, -5.952053, -0.1798452, 0.022174192, 0.0090316521}},
+        {1600, 1000, 100, {1574.2, -556.01, 71.23472, 0.319781, -0.8503463, -0.005050998, 0.0083572073}},
+        {1700, 1600, 1, {120, -0.9808, -0.01532, 1 / 7129.0}},
+        {1800, 1700, 1, {8.83, 0.1603, -0.0059285, 0.00013336, -1 / 1174000.0}},
+        {1860, 1800, 1, {13.72, -0.332447, 0.0068612, 0.0041116, -0.00037436, 0.0000121272,
+                         -0.0000001699, 0.000000000875}},
+        {1900, 1860, 1, {7.62, 0.5737, -0.251754, 0.01680668, -0.0004473624, 1 / 233174.0}},
+        {1920, 1900, 1, {-2.79, 1.494119, -0.0598939, 0.0061966, -0.000197}},
+        {1941, 1920, 1, {21.20, 0.84493, -0.076100, 0.0020936}},
+        {1961, 1950, 1, {29.07, 0.407, -1 / 233.0, 1 / 2547.0}},
+    };
+    if (year < -500) return -20 + 32 * std::pow((year - 1820) / 100, 2);
+    const auto* piece = kPieces;
+    while (year >= piece->until) ++piece;
+    double value = 0, x = (year - piece->origin) / piece->unit;
+    for (int i = 7; i >= 0; --i) value = value * x + piece->coefficients[i];
+    return value;
+}
+
+bool before_utc(Jd utc) { return utc.day + utc.fraction < kUtcBegins; }
+
+}  // namespace
 
 Jd to_jd(double time) {
-    double day = std::floor(time / DAYSEC), seconds = time - day * DAYSEC;
+    double day = std::floor(time / DAYSEC);
+    // Gece yarısının hemen altında bölme yukarı yuvarlanabilir; kalan eksi olmamalı.
+    double seconds = std::max(0.0, time - day * DAYSEC);
+    if (kUnixEpochJd + day < kUtcBegins) return {kUnixEpochJd + day, seconds / DAYSEC};
     int year, month, month_day, hour = int(seconds / 3600);
     double fraction;
     iauJd2cal(kUnixEpochJd, day, &year, &month, &month_day, &fraction);
@@ -22,7 +59,18 @@ Jd to_jd(double time) {
     return utc;
 }
 
+Jd utc_to_ut1(Jd utc, double dut1) {
+    if (before_utc(utc)) return {utc.day, utc.fraction + dut1 / DAYSEC};
+    Jd ut1;
+    iauUtcut1(utc.day, utc.fraction, dut1, &ut1.day, &ut1.fraction);
+    return ut1;
+}
+
 Jd utc_to_tt(Jd utc) {
+    if (before_utc(utc)) {
+        double year = 2000 + (utc.day + utc.fraction - 2451544.5) / 365.2425;
+        return {utc.day, utc.fraction + delta_t(year) / DAYSEC};
+    }
     Jd tai, tt;
     iauUtctai(utc.day, utc.fraction, &tai.day, &tai.fraction);
     iauTaitt(tai.day, tai.fraction, &tt.day, &tt.fraction);
@@ -63,20 +111,29 @@ Direction sun_direction(Jd tt, const iauASTROM& astrom) {
 }
 
 Location overhead_point(const Direction& direction, const iauASTROM& astrom, Jd utc) {
-    Jd ut1;
-    double ra, dec;
-    iauUtcut1(utc.day, utc.fraction, 0, &ut1.day, &ut1.fraction);
-    to_cirs(direction, astrom, &ra, &dec);
-    return {dec * DR2D, wrap_degrees((ra - iauEra00(ut1.day, ut1.fraction)) * DR2D)};
+    Jd ut1 = utc_to_ut1(utc, 0);
+    double cirs[3], ra, latitude, height;
+    iauRxp(const_cast<double(*)[3]>(astrom.bpn), const_cast<double*>(direction.unit), cirs);
+    // Yer basık olduğundan, yakındaki Ay için haritadaki enlem dik açıklıktan biraz farklıdır.
+    iauSxp(direction.distance_au * DAU, cirs, cirs);
+    iauGc2gd(WGS84, cirs, &ra, &latitude, &height);
+    return {latitude * DR2D, wrap_degrees((ra - iauEra00(ut1.day, ut1.fraction)) * DR2D)};
 }
 
 iauASTROM observer(Jd utc, const Location& location, const EarthOrientation& earth) {
+    // iauApco13'ün adımları; ondan farkı 1960 öncesinde TT'nin Delta T ile bulunmasıdır.
+    const Jd tt = utc_to_tt(utc), ut1 = utc_to_ut1(utc, earth.dut1);
+    double heliocentric[2][3], barycentric[2][3], bpn[3][3], x, y;
+    iauEpv00(tt.day, tt.fraction, heliocentric, barycentric);
+    iauPnm06a(tt.day, tt.fraction, bpn);
+    iauBpn2xy(bpn, &x, &y);
     iauASTROM astrom;
-    double equation_of_origins;
-    // Basınç 0: SOFA kırılma uygulamasın, geometrik yükseklik gelsin.
-    iauApco13(utc.day, utc.fraction, earth.dut1, location.longitude * DD2R,
-              location.latitude * DD2R, location.elevation, earth.polar_x * DAS2R,
-              earth.polar_y * DAS2R, 0, 0, 0, 0.55, &astrom, &equation_of_origins);
+    // Kırılma katsayıları 0: geometrik yükseklik gelsin.
+    iauApco(tt.day, tt.fraction, barycentric, heliocentric[0], x, y,
+            iauS06(tt.day, tt.fraction, x, y), iauEra00(ut1.day, ut1.fraction),
+            location.longitude * DD2R, location.latitude * DD2R, location.elevation,
+            earth.polar_x * DAS2R, earth.polar_y * DAS2R, iauSp00(tt.day, tt.fraction), 0, 0,
+            &astrom);
     return astrom;
 }
 
@@ -106,8 +163,7 @@ Date utc_date(double time) {
 }
 
 SunEphemeris sun_ephemeris(double time, const EarthOrientation& earth) {
-    Jd utc = to_jd(time), tt = utc_to_tt(utc), ut1;
-    iauUtcut1(utc.day, utc.fraction, earth.dut1, &ut1.day, &ut1.fraction);
+    Jd utc = to_jd(time), tt = utc_to_tt(utc), ut1 = utc_to_ut1(utc, earth.dut1);
 
     iauASTROM astrom;
     double equation_of_origins, ra, dec;
@@ -170,14 +226,14 @@ SunEvent sun_crossing(double transit, const Location& location, double altitude,
     if (at_low >= 0) return {EventStatus::AlwaysAbove, 0};
     if (at_high <= 0) return {EventStatus::AlwaysBelow, 0};
 
-    // Illinois yöntemi: kökü hep aralıkta tutan, hızlı yakınsayan kiriş yöntemi.
+    // Illinois yöntemi: kökü hep aralıkta tutan, hızlı yakınsayan kiriş yöntemi. Ufka
+    // teğet geçişte zaman çok duyarlıdır; bu yüzden durma ölçütü yüksekliktir.
+    constexpr double kTolerance = 1e-8;  // derece; olağan geçişte birkaç mikrosaniye
     double time = low;
     for (int i = 0, last = 0; i < 60; ++i) {
-        double next = (low * at_high - high * at_low) / (at_high - at_low);
-        bool converged = std::fabs(next - time) < 1e-3;
-        time = next;
+        time = (low * at_high - high * at_low) / (at_high - at_low);
         double value = height(time);
-        if (converged || value == 0) break;
+        if (std::fabs(value) < kTolerance) break;
         if (value < 0) {
             low = time, at_low = value;
             if (last < 0) at_high /= 2;
