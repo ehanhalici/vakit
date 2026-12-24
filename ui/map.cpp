@@ -18,7 +18,7 @@ constexpr double kMaximumScale = 800;  // sınır çizgileri daha ayrıntılı d
 constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
 constexpr float kSnapPixels = 12, kDragPixels = 4;
 constexpr double kDetailPixels = 0.5;  // çizgilerde bundan küçük girinti çıkıntı atlanır
-constexpr ImU32 kLakeColor = IM_COL32(20, 40, 60, 90);
+constexpr ImU32 kLakeColor = IM_COL32(14, 22, 32, 120);
 constexpr std::size_t kMaximumLabels = 90;
 constexpr int kExaminedLabels = 4000;
 
@@ -39,15 +39,15 @@ Color land_color(float elevation, float latitude) {
     static constexpr struct {
         float height;
         Color color;
-    } kRamp[] = {{0, {96, 128, 92}},     {300, {132, 148, 102}},  {1000, {172, 160, 116}},
-                 {2000, {156, 130, 102}}, {3500, {164, 152, 142}}, {5500, {206, 202, 198}}};
+    } kRamp[] = {{0, {68, 77, 86}},     {300, {79, 87, 94}},     {1000, {97, 101, 104}},
+                 {2000, {110, 110, 109}}, {3500, {126, 125, 124}}, {5500, {158, 160, 162}}};
     Color color = kRamp[0].color;
     for (std::size_t i = 1; i < std::size(kRamp); ++i) {
         float t = std::clamp((elevation - kRamp[i - 1].height) / (kRamp[i].height - kRamp[i - 1].height), 0.0f, 1.0f);
         color = mix(color, kRamp[i].color, t);
     }
     float snow_line = 7400 - 98 * std::fabs(latitude);
-    return mix(color, {238, 242, 246}, smooth(snow_line, snow_line + 1200, elevation));
+    return mix(color, {164, 172, 182}, smooth(snow_line, snow_line + 1200, elevation));
 }
 
 // Halkaların içini çift-tek kuralıyla satır satır doldurur.
@@ -96,7 +96,7 @@ Color ground_color(const World& world, float latitude, float longitude) {
 }
 
 Color water_color(float elevation) {
-    return mix({66, 116, 150}, {24, 58, 94}, std::sqrt(std::clamp(-elevation / 6000, 0.0f, 1.0f)));
+    return mix({34, 49, 64}, {17, 26, 38}, std::sqrt(std::clamp(-elevation / 6000, 0.0f, 1.0f)));
 }
 
 // Bütün dünyayı `width` x `width / 2` piksele boyar; color(piksel, enlem, boylam).
@@ -169,6 +169,11 @@ void MapView::fly_to(double latitude, double longitude, float pixels_per_degree)
                std::max(target_.scale, double(pixels_per_degree))};
 }
 
+void MapView::zoom(double factor) {
+    whole_world_ = false;
+    target_.scale *= factor;
+}
+
 void MapView::clamp(View& view) const {
     view.scale = std::clamp(view.scale, double(size_.x) / 360, kMaximumScale);
     double edge = std::max(0.0, 90 - area_.y / 2 / view.scale);
@@ -193,13 +198,13 @@ double MapView::mouse_longitude() const {
     return wrap(view_.longitude + (ImGui::GetIO().MousePos.x - middle_.x) / view_.scale);
 }
 
-std::optional<MapView::Click> MapView::update(ImVec2 center_min, ImVec2 center_max) {
+std::optional<MapView::Click> MapView::update(ImVec2 center_min, ImVec2 center_max, double latitude, bool cover) {
     ImGuiIO& io = ImGui::GetIO();
     origin_ = ImGui::GetWindowPos(), size_ = ImGui::GetWindowSize();
     middle_ = ImVec2((center_min.x + center_max.x) / 2, (center_min.y + center_max.y) / 2);
     area_ = ImVec2(center_max.x - center_min.x, center_max.y - center_min.y);
     if (view_.scale == 0) view_.scale = size_.x / 360;
-    if (whole_world_) target_ = {0, view_.longitude - wrap(view_.longitude), 0};
+    if (whole_world_) target_ = {latitude, view_.longitude - wrap(view_.longitude), 0};
 
     ImGui::SetCursorScreenPos(origin_);
     ImGui::InvisibleButton("harita", size_);
@@ -231,6 +236,7 @@ std::optional<MapView::Click> MapView::update(ImVec2 center_min, ImVec2 center_m
         target_.longitude = longitude - x / target_.scale;
         target_.latitude = latitude + y / target_.scale;
     }
+    if (cover) target_.scale = std::max(target_.scale, double(area_.y) / 180);
     clamp(target_);
 
     double t = 1 - std::exp(-12.0 * std::min(io.DeltaTime, 0.1f));
@@ -403,8 +409,8 @@ void MapView::draw_night(ImDrawList* list, const Location& sun) {
             for (int x = 0; x < kNightWidth; ++x) {
                 // Güneşin yüksekliğinin sinüsü: batışta hafif, -18 derecede tam karanlık.
                 float t = (day - (a + b * hour[x])) / (day - dark);
-                float alpha = t <= 0 ? 0 : 0.28f + 0.44f * std::min(t, 1.0f);
-                pixels[y * kNightWidth + x] = IM_COL32(4, 8, 26, int(alpha * 255));
+                float alpha = t <= 0 ? 0 : 0.24f + 0.36f * std::min(t, 1.0f);
+                pixels[y * kNightWidth + x] = IM_COL32(6, 9, 16, int(alpha * 255));
             }
         }
         glBindTexture(GL_TEXTURE_2D, night_);
@@ -424,7 +430,7 @@ void MapView::draw_night(ImDrawList* list, const Location& sun) {
     }
     for (std::size_t i = 1; i < circle.size(); ++i) {
         ImVec2 a = screen(circle[i - 1].latitude, circle[i - 1].longitude), b = screen(circle[i].latitude, circle[i].longitude);
-        if (std::fabs(a.x - b.x) < 180 * view_.scale) list->AddLine(a, b, IM_COL32(255, 190, 110, 150), 1.5f);
+        if (std::fabs(a.x - b.x) < 180 * view_.scale) list->AddLine(a, b, IM_COL32(214, 181, 122, 90), 1.2f);
     }
 }
 
@@ -432,8 +438,8 @@ void MapView::draw_path(ImDrawList* list, const std::vector<Location>& path, ImU
     for (std::size_t i = 1; i < path.size(); ++i) {
         ImVec2 a = screen(path[i - 1].latitude, path[i - 1].longitude), b = screen(path[i].latitude, path[i].longitude);
         if (std::fabs(a.x - b.x) > 180 * view_.scale) continue;  // haritanın öbür ucundan sürer
-        ImU32 alpha = ImU32(210 - 150 * i / path.size());
-        list->AddLine(a, b, (color & 0x00FFFFFF) | alpha << IM_COL32_A_SHIFT, 2.5f);
+        ImU32 alpha = ImU32(200 - 150 * i / path.size());
+        list->AddLine(a, b, (color & 0x00FFFFFF) | alpha << IM_COL32_A_SHIFT, 1.6f);
     }
 }
 
@@ -459,12 +465,12 @@ void MapView::draw_labels(ImDrawList* list, ImFont* font) {
     find_labels(font);
     for (const Label& label : labels_) {
         const char *begin = label.place->name.data(), *end = begin + label.place->name.size();
-        list->AddCircleFilled(label.point, 3.5f, IM_COL32(20, 26, 36, 220));
-        list->AddCircleFilled(label.point, 2.2f, IM_COL32(255, 240, 200, 255));
+        list->AddCircleFilled(label.point, 3.5f, IM_COL32(11, 14, 20, 220));
+        list->AddCircleFilled(label.point, 2.2f, IM_COL32(204, 211, 223, 255));
         ImVec2 text(label.point.x + 7, label.point.y - font->FontSize / 2);
         for (ImVec2 d : {ImVec2(-1, 0), ImVec2(1, 0), ImVec2(0, -1), ImVec2(1, 1)}) {
             list->AddText(font, font->FontSize, ImVec2(text.x + d.x, text.y + d.y), IM_COL32(8, 14, 24, 170), begin, end);
         }
-        list->AddText(font, font->FontSize, text, IM_COL32(255, 255, 250, 255), begin, end);
+        list->AddText(font, font->FontSize, text, IM_COL32(236, 234, 228, 255), begin, end);
     }
 }

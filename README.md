@@ -4,7 +4,9 @@ Dünyanın herhangi bir yeri için Güneş'in ve Ay'ın konumunu, Diyanet'e gör
 
 ![Vakit](example.png)
 
-Haritada Güneş ve Ay o an tam tepede oldukları noktada durur; çizgiler önlerindeki 24 saatin yoludur. **Yer seç** düğmesiyle haritaya tıklayarak ya da ad yazarak yer seçilir. Yaklaştıkça il ve ilçe sınırları görünür. Alttaki gün çubuğu sürüklenerek başka bir saate, tarihe tıklanarak başka bir güne gidilir.
+Haritada Güneş ve Ay o an tam tepede oldukları noktada durur; çizgiler önlerindeki 24 saatin yoludur. Yer adına basınca yer seçimi açılır; ad yazarak ya da haritaya tıklayarak yer seçilir. Yaklaştıkça il ve ilçe sınırları görünür. Gün çubuğu sürüklenerek başka bir saate, tarihe tıklanarak başka bir güne gidilir. Kaydırılan harita çift tıklayınca yeniden bütün dünyayı gösterir.
+
+Yerleşim pencereye uyar: geniş ekranda bilgiler tek şeritte, dikey ekranda haritanın altında alt alta, yatay telefonda ise köşelerde ve alttaki ince şeritte durur. Telefon görünümü bilgisayarda boyut verilerek denenebilir: `./main 390x844` veya `./main 844x390`.
 
 ## Yöntem
 

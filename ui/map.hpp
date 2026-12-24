@@ -22,8 +22,12 @@ public:
     void fly_to(double latitude, double longitude, float pixels_per_degree);
 
     // Geçerli pencerenin tamamına yerleşir; fareyi işler. `center`, panellerin
-    // örtmediği alandır. Tıklama varsa döner.
-    std::optional<Click> update(ImVec2 center_min, ImVec2 center_max);
+    // örtmediği alandır. Bütün dünya gösterilirken ortada `latitude` enlemi durur; sığıyorsa
+    // ekvator. `cover` ise kutupların ötesinde boşluk kalmayacak kadar yakındır.
+    // Tıklama varsa döner.
+    std::optional<Click> update(ImVec2 center_min, ImVec2 center_max, double latitude, bool cover);
+    // Ortadaki noktaya yakınlaşır (factor > 1) veya uzaklaşır.
+    void zoom(double factor);
 
     void draw_land(ImDrawList* list);
     void draw_night(ImDrawList* list, const vakit::Location& subsolar);
