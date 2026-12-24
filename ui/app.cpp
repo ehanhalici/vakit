@@ -1,39 +1,35 @@
-// Deneysel ImGui arayüzü. Bütün hesap src/ içindedir; bu dosya yalnız gösterir.
-//
 // İki kip vardır. Gökyüzü: dünya haritasında güneş, Ay, yolları ve gece. Yer seçimi:
 // aynı haritada yakınlaşıp bir noktaya basılır veya ad aranır. Alttaki vakit şeridi
 // ikisinde de seçili yere aittir.
 //
 // Yerleşim pencerenin boyutuna göre seçilir (Layout). Bütün ölçüler yoğunluktan bağımsız
 // birimdir (dp); telefonda DisplaySize, piksel / ekran yoğunluğu olarak verilmelidir.
+#include "app.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <filesystem>
 #include <fstream>
 #include <future>
 #include <map>
 #include <memory>
 #include <optional>
-#include <sstream>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "imgui.h"
-#include "imgui_impl_glfw.h"
-#include "imgui_impl_opengl3.h"
-#include <GLFW/glfw3.h>
-#include "src/hijri.hpp"
-#include "src/moon.hpp"
-#include "src/places.hpp"
-#include "src/prayer.hpp"
-#include "src/settings.hpp"
-#include "src/sun.hpp"
-#include "ui/map.hpp"
+#include "imgui_internal.h"  // GetInputTextState
+#include "../src/hijri.hpp"
+#include "../src/moon.hpp"
+#include "../src/places.hpp"
+#include "../src/prayer.hpp"
+#include "../src/settings.hpp"
+#include "../src/sun.hpp"
+#include "../src/timezone.hpp"
+#include "map.hpp"
 
 using namespace vakit;
 
@@ -86,10 +82,16 @@ struct Layout {
     float cell = 78;      // bir vaktin yüksekliği
     float map_latitude = 0;  // bütün dünya gösterilirken ortadaki enlem
 
+    bool typing = false;  // ekran klavyesi açık: yalnız harita ve arama görünür
+
     bool wide() const { return shape == Shape::Wide; }
     bool tall() const { return shape == Shape::Tall; }
 } layout;
 constexpr float kPlaceHeight = 98, kTimelineHeight = 62, kCardHeight = 112, kMargin = 12;
+
+// Son girdi parmaktan mı? Parmak kalkınca imleç yoktur ama ImGui son yeri tutar; açılan bilgi
+// böylece bir sonraki dokunuşa kadar okunur.
+bool touching() { return ImGui::GetIO().MouseSource == ImGuiMouseSource_TouchScreen; }
 
 void arrange(ImVec2 display) {
     using Shape = Layout::Shape;
@@ -98,12 +100,16 @@ void arrange(ImVec2 display) {
     const float w = display.x, h = display.y;
     layout.shape = w >= 1100 && h >= 560 && h <= 0.7f * w ? Shape::Wide : h > 0.62f * w ? Shape::Tall : Shape::Short;
     const bool sky = mode == Mode::Sky;
-    if (layout.wide()) {
+    if (!sky && touching() && ImGui::GetIO().WantTextInput) {
+        layout.typing = true, layout.panel = h;
+    } else if (layout.wide()) {
         layout.header = sky ? 122 : 0;
         layout.panel = h - 156;
     } else if (layout.shape == Shape::Short) {
         // Avrupa ile Asya'nın kuzeyi görünsün; güneyde yalnız okyanus örtülür.
-        layout.cell = 66, layout.panel = h - 132, layout.map_latitude = 18;
+        layout.cell = 66, layout.panel = h - 132;
+        // Çok alçak ekranda da kışın Güneş ve altındaki pay görünsün.
+        layout.map_latitude = std::min(18.0f, layout.panel / 2 / (w / 360) - 31);
     } else {
         const float row = w >= 600 ? 80 : 150;  // vakitlerin en az yüksekliği: tek sıra veya 3 x 2
         layout.columns = w >= 600 ? 6 : 3;
@@ -144,6 +150,7 @@ struct Day {
     std::optional<PrayerTimes> diyanet, tomorrow, yesterday;
 } day;
 std::unique_ptr<PrayerCalendar> calendar;
+std::filesystem::path settings_folder;
 
 // Yolların üstünde, seçili yerin saatiyle her 3 saatte bir
 struct Mark {
@@ -166,14 +173,18 @@ struct Now {
 } now;
 constexpr double kPathStep = 1800, kMarkStep = 3 * 3600;
 
-void use_time_zone() {
-    setenv("TZ", spot.zone.c_str(), 1);
-    tzset();
-}
+std::string zones;   // data/zones.tsv
+TimeZone zone;       // seçili yerin
 
-tm local_time(double time) {
-    time_t whole = time_t(std::floor(time));
-    return *localtime(&whole);
+struct Clock {
+    Date date;
+    int hour, minute, second;
+};
+Clock local_time(double time) {
+    const double local = std::floor(time) + zone.offset(time);
+    const Date date = utc_date(local);
+    const int seconds = int(local - unix_time(date));
+    return {date, seconds / 3600, seconds / 60 % 60, seconds % 60};
 }
 
 std::string format(const char* pattern, ...) {
@@ -186,13 +197,13 @@ std::string format(const char* pattern, ...) {
 }
 
 std::string clock_text(double time, bool seconds = false) {
-    tm t = local_time(time);
-    return seconds ? format("%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec) : format("%02d:%02d", t.tm_hour, t.tm_min);
+    const Clock t = local_time(time);
+    return seconds ? format("%02d:%02d:%02d", t.hour, t.minute, t.second) : format("%02d:%02d", t.hour, t.minute);
 }
 
 std::string date_text(double time) {
-    tm t = local_time(time);
-    return format("%d %s %d %02d:%02d", t.tm_mday, kMonths[t.tm_mon], t.tm_year + 1900, t.tm_hour, t.tm_min);
+    const Clock t = local_time(time);
+    return format("%d %s %d %02d:%02d", t.date.day, kMonths[t.date.month - 1], t.date.year, t.hour, t.minute);
 }
 
 std::string event_text(const std::optional<double>& time) { return time ? clock_text(*time) : "yok"; }
@@ -269,7 +280,7 @@ std::string name_text(const Spot& s) { return s.distance > 0 ? s.name + format("
 
 void select_spot(Spot next) {
     spot = std::move(next);
-    use_time_zone();
+    zone = TimeZone(zones, spot.zone);
     calendar = std::make_unique<PrayerCalendar>(spot.location, spot.country);
     day.date = {};  // günü yeniden hesaplat
 }
@@ -278,14 +289,14 @@ void select_spot(Spot next) {
 void choose_spot(Spot next) {
     select_spot(std::move(next));
     const std::string place = spot.distance > 0 || spot.country.empty() ? "" : spot.name;
-    if (!save_settings(config_directory(), {place, spot.location.latitude, spot.location.longitude})) {
-        std::fprintf(stderr, "vakit: ayarlar kaydedilemedi: %s\n", config_directory().string().c_str());
+    if (!save_settings(settings_folder, {place, spot.location.latitude, spot.location.longitude})) {
+        std::fprintf(stderr, "vakit: ayarlar kaydedilemedi: %s\n", settings_folder.string().c_str());
     }
 }
 
 // Son seçilen yer; kayıt yoksa ilk açılışın yeri.
 void restore_spot(const Places& places, const World& world) {
-    auto saved = load_settings(config_directory());
+    auto saved = load_settings(settings_folder);
     if (!saved) saved = Settings{"", spot.location.latitude, spot.location.longitude};
     const Place* place = nullptr;
     for (const Place& p : places.all()) {
@@ -299,17 +310,12 @@ void restore_spot(const Places& places, const World& world) {
 }
 
 void calculate_day(Date date) {
-    tm noon{};
-    noon.tm_year = date.year - 1900, noon.tm_mon = date.month - 1, noon.tm_mday = date.day;
-    noon.tm_hour = 12, noon.tm_isdst = -1;  // yaz saatine mktime karar versin
-    mktime(&noon);
+    const double midnight = unix_time(date);
     day.date = date;
-    day.offset = double(noon.tm_gmtoff);
-    day.start = unix_time(date) - day.offset;
+    day.offset = zone.offset(zone.from_local(midnight + kDay / 2));
+    day.start = midnight - day.offset;
     // Saatin değiştiği gün 24 saat değildir; Ay olayları günün gerçek uçları arasında aranır.
-    tm midnight = noon, next = noon;
-    midnight.tm_hour = next.tm_hour = 0, midnight.tm_isdst = next.tm_isdst = -1, ++next.tm_mday;
-    const double first = double(mktime(&midnight)), last = double(mktime(&next));
+    const double first = zone.from_local(midnight), last = zone.from_local(midnight + kDay);
     // Birbirinden bağımsız ve onar milisaniyelik hesaplar; tıklama beklemesin.
     auto sun = std::async(std::launch::async, [&] { return sun_events(date, spot.location, day.offset); });
     auto moon = std::async(std::launch::async, [&] { return moon_events(first, last, spot.location); });
@@ -382,8 +388,7 @@ void calculate_now() {
 void update() {
     if (live) selected_time = double(std::time(nullptr));
     static double last_time = NAN;
-    tm t = local_time(selected_time);
-    Date date{t.tm_year + 1900, t.tm_mon + 1, t.tm_mday};
+    const Date date = local_time(selected_time).date;
     bool new_day = date.year != day.date.year || date.month != day.date.month || date.day != day.date.day;
     if (new_day) calculate_day(date);
     if (new_day || selected_time != last_time) calculate_now();
@@ -391,9 +396,7 @@ void update() {
 }
 
 void move_days(int days) {
-    tm t = local_time(selected_time);
-    t.tm_mday += days, t.tm_isdst = -1;
-    selected_time = double(mktime(&t));
+    selected_time = zone.from_local(selected_time + zone.offset(selected_time) + days * kDay);
     live = false;
 }
 
@@ -425,7 +428,7 @@ void chevron(ImDrawList* list, ImVec2 center, float x, float y, ImU32 color, flo
 bool tap_area(const char* name, ImVec2 low, ImVec2 size, bool& hovered) {
     ImGui::SetCursorScreenPos(low);
     const bool pressed = ImGui::InvisibleButton(name, size);
-    hovered = ImGui::IsItemHovered();
+    hovered = ImGui::IsItemHovered() && (!touching() || ImGui::IsMouseDown(ImGuiMouseButton_Left));  // parmak kalkınca sönsün
     if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
     return pressed;
 }
@@ -574,12 +577,20 @@ constexpr ImGuiWindowFlags kPlain = ImGuiWindowFlags_NoDecoration | ImGuiWindowF
 
 void begin_panel(const char* name, ImVec2 position, ImVec2 size, ImGuiWindowFlags extra = ImGuiWindowFlags_NoBackground) {
     ImGui::SetNextWindowPos(position);
-    ImGui::SetNextWindowSize(size);
+    // ImGui boyutu tam sayıya indirir; ekran kesirli dp ise kenarda bir iki piksel açık kalmasın.
+    ImGui::SetNextWindowSize(ImVec2(std::ceil(size.x), std::ceil(size.y)));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
     ImGui::Begin(name, nullptr, kPlain | extra);
     ImGui::PopStyleVar(2);
 }
+
+// Dokunulan yer artık başka bir şeyin üstünde; onun bilgisi kendiliğinden açılmasın.
+void forget_touch() {
+    if (touching()) ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+}
+
+bool calendar_open = false, close_calendar = false;
 
 // Takvim: ayın günleri. Bir güne basılınca saat korunarak o güne gidilir.
 void show_calendar() {
@@ -623,6 +634,7 @@ void show_calendar() {
             bool selected = d == day.date.day && month == day.date.month && year == day.date.year;
             if (ImGui::Selectable(format("%d", d).c_str(), selected, 0, ImVec2(cell, row))) {
                 move_days(int((first - unix_time(day.date)) / kDay) + d - 1);
+                forget_touch();
             }
         }
         ImGui::PopStyleVar();
@@ -670,11 +682,13 @@ void show_header() {
     }
     ImGui::SetNextWindowPos(corner ? ImVec2(8, height + 4) : ImVec2(middle, height + 4), 0, ImVec2(corner ? 0 : 0.5f, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 14));
-    if (ImGui::BeginPopup("takvim")) {
+    calendar_open = ImGui::BeginPopup("takvim");
+    if (calendar_open) {
         show_calendar();
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (close_calendar) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
+    close_calendar = false;
     ImGui::PopStyleVar();
     ImGui::End();
 }
@@ -849,6 +863,7 @@ std::string fit(ImFont* font, std::string value, float width) {
 std::string elevation_text() { return format("%s%.0f m", spot.exact_elevation ? "" : "≈", spot.location.elevation); }
 
 void toggle_mode(MapView& map) {
+    forget_touch();
     if (mode == Mode::Sky) {
         mode = Mode::Select;
         map.fly_to(spot.location.latitude, spot.location.longitude, 28);
@@ -978,10 +993,12 @@ void show_zoom(MapView& map) {
     ImGui::End();
 }
 
+char query[96] = "";
+std::string last_query;
+std::vector<const Place*> found;
+bool query_replaced = false;  // yazıyı ekran klavyesi değiştirdi
+
 void show_search(const Places& places, const World& world, MapView& map) {
-    static char query[96] = "";
-    static std::string last_query;
-    static std::vector<const Place*> found;
     const float margin = layout.wide() ? 18 : kMargin, width = layout.tall() ? layout.display.x - 2 * margin : layout.display.x * 0.56f - 2 * margin;
     const std::size_t limit = std::size_t(std::clamp((layout.panel - margin - 70) / 50, 1.0f, 7.0f));
     if (found.size() > limit) found.resize(limit);
@@ -1008,6 +1025,10 @@ void show_search(const Places& places, const World& world, MapView& map) {
         if (layout.wide()) ImGui::SetKeyboardFocusHere();  // telefonda klavye haritayı kapatmasın
     }
     last_mode = mode;
+    if (query_replaced) {  // kutu etkinken kendi kopyasını tutar
+        if (ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetID("##ara"))) state->ReloadUserBufAndMoveToEnd();
+        query_replaced = false;
+    }
     bool enter = ImGui::InputTextWithHint("##ara", "Şehir veya ilçe ara", query, sizeof query, ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
@@ -1059,8 +1080,7 @@ void render(const Places& places, const World& world, MapView& map) {
     } else {
         map.draw_labels(list, fonts.small);
         draw_pin(list, map, false);
-        const bool touch = ImGui::GetIO().MouseSource == ImGuiMouseSource_TouchScreen;  // parmağın altı görünmez
-        if (map.hovered() && !touch && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        if (map.hovered() && !touching() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             const double latitude = map.mouse_latitude(), longitude = map.mouse_longitude();
             Spot here = describe(places, world, latitude, longitude, nullptr);
             ImGui::PushFont(fonts.small);
@@ -1071,49 +1091,24 @@ void render(const Places& places, const World& world, MapView& map) {
     ImGui::End();
     const Mode shown = mode;  // düğme kipi değiştirirse yerleşim bir sonraki karede değişir
     if (shown == Mode::Sky) show_header();
-    show_strip(map);
-    if (layout.shape == Layout::Shape::Short) show_place_corner(map);
+    if (!layout.typing) show_strip(map);
+    if (!layout.typing && layout.shape == Layout::Shape::Short) show_place_corner(map);
     if (shown == Mode::Select) {
         show_search(places, world, map);
-        if (!layout.wide()) show_zoom(map);
+        if (!layout.typing && !layout.wide() && found.empty()) show_zoom(map);  // sonuç listesini örtmesin
     }
 }
 
-// data/ programın yanındadır; program hangi klasörden açılırsa açılsın bulunmalı.
-std::string read_file(const char* name) {
-    std::error_code error;  // /proc yoksa çalışılan klasöre bakılır
-    const std::filesystem::path path = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / name;
-    std::ifstream file(path, std::ios::binary);
-    std::stringstream content;
-    if (!file || !(content << file.rdbuf())) throw std::runtime_error(path.string() + " okunamadı");
-    return content.str();
-}
-
-// İşletim sisteminin varsayılan yazı tipi; bulunamazsa boş.
-std::string system_font() {
-#ifdef __APPLE__
-    return "/System/Library/Fonts/Helvetica.ttc";
-#else
-    std::string path;
-    if (std::FILE* pipe = popen("fc-match -f '%{file}'", "r")) {
-        char part[512];
-        while (std::fgets(part, sizeof part, pipe)) path += part;
-        pclose(pipe);
-    }
-    return path;
-#endif
-}
-
-void load_fonts() {
+void load_fonts(const std::string& path, float density) {
     static const ImWchar all[] = {0x20, 0x24F, 0x2B0, 0x36F, 0x400, 0x45F, 0x1E00, 0x1EFF, 0x2010, 0x2044, 0x2248, 0x2248, 0};
     static const ImWchar turkish[] = {0x20, 0x17F, 0x2010, 0x203A, 0x2248, 0x2248, 0};
-    const std::string path = system_font();
     const bool found = std::ifstream(path).good();
     if (!found) std::fprintf(stderr, "vakit: sistemin yazı tipi bulunamadı, ImGui'ninki kullanılıyor\n");
     auto load = [&](float size, const ImWchar* ranges) {
         ImFontAtlas* atlas = ImGui::GetIO().Fonts;
-        if (found) return atlas->AddFontFromFileTTF(path.c_str(), size, nullptr, ranges);
         ImFontConfig config;
+        config.RasterizerDensity = density;  // ölçüler dp kalır, harfler ekranın pikseliyle çizilir
+        if (found) return atlas->AddFontFromFileTTF(path.c_str(), size, &config, ranges);
         config.SizePixels = size;
         return atlas->AddFontDefault(&config);
     };
@@ -1139,77 +1134,96 @@ void set_style() {
     style.Colors[ImGuiCol_Header] = ImColor(IM_COL32(214, 181, 122, 56));
 }
 
-void run(GLFWwindow* window) {
-    const Places places(read_file("data/places.tsv"));
-    const World world(read_file("data/map.bin"), read_file("data/elevation.bin"));
-    const Borders borders(read_file("data/borders.bin"));
-    MapView map(places, world, borders);
-    restore_spot(places, world);
-
-    int busy = 0;  // olaydan sonra art arda çizilecek kare; ImGui'nin yerleşmesi birkaç kare alır
-    while (!glfwWindowShouldClose(window)) {
-        // Boştayken saniyede birkaç kez çizmek saate yeter.
-        constexpr double kIdle = 0.25;
-        if (busy > 0 || map.moving()) {
-            glfwPollEvents();
-            --busy;
-        } else {
-            double before = glfwGetTime();
-            glfwWaitEventsTimeout(kIdle);
-            // Olay, sürenin tam sonunda da gelmiş olabilir; o zaman da birkaç kare çizilir.
-            busy = glfwGetTime() - before < 0.9 * kIdle ? 5 : 2;
-        }
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape) && mode == Mode::Select) toggle_mode(map);
-        render(places, world, map);
-        ImGui::Render();
-        int width, height;
-        glfwGetFramebufferSize(window, &width, &height);
-        glViewport(0, 0, width, height);
-        glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        glfwSwapBuffers(window);
-    }
-}
-
 }  // namespace
 
-// `./main 390x844` o boyutta sabit bir pencere açar; telefon yerleşimlerini denemek için.
-int main(int count, char** arguments) {
-    int width = 1360, height = 860;
-    const bool fixed = count > 1;
-    if (fixed && (std::sscanf(arguments[1], "%dx%d", &width, &height) != 2 || width < 320 || height < 320)) {
-        std::fprintf(stderr, "kullanım: %s [GENİŞLİKxYÜKSEKLİK], en az 320x320\n", arguments[0]);
-        return 2;
-    }
-    if (!glfwInit()) return 1;
-    glfwWindowHint(GLFW_RESIZABLE, !fixed);
-    GLFWwindow* window = glfwCreateWindow(width, height, "Vakit", nullptr, nullptr);
-    if (!window) return glfwTerminate(), 1;
-    if (!fixed) glfwSetWindowSizeLimits(window, 320, 320, GLFW_DONT_CARE, GLFW_DONT_CARE);
-    glfwMakeContextCurrent(window);
-    glfwSwapInterval(1);
-    ImGui::CreateContext();
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init("#version 130");
-    ImGui::GetIO().IniFilename = nullptr;
+struct App::Data {
+    // Yerler ile sınırlar, dünya okunup boyanırken arka planda okunur.
+    explicit Data(const Host& host)
+        : places_(std::async(std::launch::async, [&] { return std::make_unique<Places>(host.read_file("data/places.tsv")); })),
+          borders_(std::async(std::launch::async, [&] { return std::make_unique<Borders>(host.read_file("data/borders.bin")); })),
+          world(host.read_file("data/map.bin"), host.read_file("data/elevation.bin")),
+          pixels(MapView::paint(world, host.map_width)),
+          places(places_.get()),
+          borders(borders_.get()),
+          map(*places, world, *borders) {}
+    std::future<std::unique_ptr<Places>> places_;
+    std::future<std::unique_ptr<Borders>> borders_;
+    const World world;
+    MapView::Pixels pixels;  // ekran kartına yüklenince boşalır
+    const std::unique_ptr<const Places> places;
+    const std::unique_ptr<const Borders> borders;
+    MapView map;
+};
+
+App::App(Host host) : host_(std::move(host)) {
+    settings_folder = host_.settings;
     set_style();
-    load_fonts();
-
-    int status = 0;
-    try {
-        run(window);
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "vakit: %s\n", error.what());
-        status = 1;
-    }
-
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
-    ImGui::DestroyContext();
-    glfwDestroyWindow(window);
-    glfwTerminate();
-    return status;
+    load_fonts(host_.font, host_.density);
 }
+
+App::~App() {  // Android aynı süreçte yeniden başlatabilir
+    mode = Mode::Sky, live = true;
+    query[0] = 0, last_query.clear(), found.clear();
+}
+
+void App::load() {
+    if (data_) {  // bağlam kayboldu; yalnız resimler gerekir
+        data_->pixels = MapView::paint(data_->world, host_.map_width);
+    } else {
+        zones = host_.read_file("data/zones.tsv");
+        auto data = std::make_unique<Data>(host_);
+        restore_spot(*data->places, data->world);
+        data_ = std::move(data);
+    }
+}
+
+void App::create_graphics() { data_->map.upload(std::move(data_->pixels), host_.generate_mipmap), ready_ = true; }
+
+void App::frame() {
+    // Kenar yumuşatması bir dp değil, ekranın bir pikseli olsun.
+    ImGui::GetDrawListSharedData()->InitialFringeScale = 1 / std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.y);
+    if (!ready_) {
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        text(ImGui::GetBackgroundDrawList(), fonts.large, ImVec2(size.x / 2, size.y / 2 - 20), kDim, "Vakit", 0.5f);
+        return;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) back();
+    render(*data_->places, data_->world, data_->map);
+}
+
+void App::pinch(float x, float y, float ratio, float dx, float dy) {
+    if (ready_ && y - dy < layout.panel) data_->map.pinch(ImVec2(x, y), ratio, ImVec2(dx, dy));
+}
+
+const char* App::search_text() const { return query; }
+
+void App::set_search_text(const std::string& text) {
+    std::size_t length = std::min(text.size(), sizeof query - 1);
+    while (length < text.size() && length > 0 && (text[length] & 0xC0) == 0x80) --length;  // UTF-8 harfi bölünmesin
+    text.copy(query, length);
+    query[length] = 0;
+    query_replaced = true;
+}
+
+void App::stop_typing() { ImGui::ClearActiveID(); }
+
+bool App::back() {
+    if (calendar_open) return close_calendar = true;
+    if (!ready_ || mode != Mode::Select) return false;
+    toggle_mode(data_->map);
+    return true;
+}
+
+double App::wait() {
+    if (!ready_) return 0.05;
+    // Boştayken yalnız saniye değişince çizilir.
+    if (busy_ <= 0 && !data_->map.moving()) {
+        if (ImGui::GetIO().WantTextInput) return 0.25;  // yazı imleci yanıp söner
+        const double time = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+        return std::floor(time) + 1.005 - time;
+    }
+    --busy_;
+    return 0;
+}
+
+void App::woke(bool event) { busy_ = event ? 5 : 2; }

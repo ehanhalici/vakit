@@ -4,19 +4,24 @@
 #include <cmath>
 #include <thread>
 
-#include <GLFW/glfw3.h>
+#ifdef __ANDROID__
+#include <GLES3/gl3.h>
+#else
+#include <GLFW/glfw3.h>  // işletim sisteminin GL başlığı
+#endif
 
 using namespace vakit;
 
 namespace {
 
 constexpr double kDegree = 0.017453292519943295;  // radyan
-constexpr int kWidth = 4320, kHeight = 2160;  // dünya dokusu
+constexpr int kDetailWidth = 2160;  // yakındaki kara ve su dokuları; rakım verisi bu kadar ayrıntılı
 constexpr int kNightWidth = 1024, kNightHeight = 512;
 // Ölçekler piksel / derecedir.
 constexpr double kMaximumScale = 800;  // sınır çizgileri daha ayrıntılı değil
 constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
-constexpr float kSnapPixels = 12, kDragPixels = 4;
+constexpr float kSnapPixels = 12, kDragPixels = 4;  // dp
+constexpr float kTouchSnapPixels = 20, kTouchDragPixels = 9;  // parmak titrer
 constexpr double kDetailPixels = 0.5;  // çizgilerde bundan küçük girinti çıkıntı atlanır
 constexpr ImU32 kLakeColor = IM_COL32(14, 22, 32, 120);
 constexpr std::size_t kMaximumLabels = 90;
@@ -51,31 +56,33 @@ Color land_color(float elevation, float latitude) {
 }
 
 // Halkaların içini çift-tek kuralıyla satır satır doldurur.
-std::vector<bool> fill(const World& world, bool lakes) {
-    std::vector<std::vector<float>> crossings(kHeight);
+std::vector<bool> fill(const World& world, bool lakes, int width) {
+    const int height = width / 2;
+    const float cells = width / 360.0f;  // derece başına
+    std::vector<std::vector<float>> crossings(height);
     for (const World::Ring& ring : world.rings()) {
         if ((ring.country == World::kLake) != lakes) continue;
         for (std::size_t i = 0, j = ring.points.size() - 1; i < ring.points.size(); j = i++) {
             const auto *a = &ring.points[i], *b = &ring.points[j];
             if (a->latitude < b->latitude) std::swap(a, b);
-            // Satır merkezinin enlemi 90 - (satır + 0.5) / 12
-            int first = std::max(0, int(std::ceil((90 - a->latitude) * 12 - 0.5f)));
-            int last = std::min(kHeight - 1, int(std::ceil((90 - b->latitude) * 12 - 0.5f)) - 1);
+            // Satır merkezinin enlemi 90 - (satır + 0.5) / cells
+            int first = std::max(0, int(std::ceil((90 - a->latitude) * cells - 0.5f)));
+            int last = std::min(height - 1, int(std::ceil((90 - b->latitude) * cells - 0.5f)) - 1);
             for (int row = first; row <= last; ++row) {
-                float latitude = 90 - (row + 0.5f) / 12;
+                float latitude = 90 - (row + 0.5f) / cells;
                 float t = (latitude - a->latitude) / (b->latitude - a->latitude);
                 crossings[row].push_back(a->longitude + (b->longitude - a->longitude) * t);
             }
         }
     }
-    std::vector<bool> inside(std::size_t(kWidth) * kHeight);
-    for (int row = 0; row < kHeight; ++row) {
+    std::vector<bool> inside(std::size_t(width) * height);
+    for (int row = 0; row < height; ++row) {
         auto& x = crossings[row];
         std::sort(x.begin(), x.end());
         for (std::size_t i = 0; i + 1 < x.size(); i += 2) {
-            int from = std::max(0, int(std::ceil((x[i] + 180) * 12 - 0.5f)));
-            int to = std::min(kWidth, int(std::ceil((x[i + 1] + 180) * 12 - 0.5f)));
-            for (int column = from; column < to; ++column) inside[std::size_t(row) * kWidth + column] = true;
+            int from = std::max(0, int(std::ceil((x[i] + 180) * cells - 0.5f)));
+            int to = std::min(width, int(std::ceil((x[i + 1] + 180) * cells - 0.5f)));
+            for (int column = from; column < to; ++column) inside[std::size_t(row) * width + column] = true;
         }
     }
     return inside;
@@ -139,26 +146,49 @@ double wrap(double longitude) { return std::remainder(longitude, 360.0); }
 
 MapView::MapView(const Places& places, const World& world, const Borders& borders)
     : places_(places), world_(world), borders_(borders) {
-    // glGenerateMipmap, GL 1.1 başlığında yoktur; yoksa küçültmede doku titrer.
-    auto generate = reinterpret_cast<void (*)(GLenum)>(glfwGetProcAddress("glGenerateMipmap"));
-    auto upload = [&](int width, const std::vector<ImU32>& pixels) {
-        unsigned texture = make_texture(generate);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, width / 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-        if (generate) generate(GL_TEXTURE_2D);
-        return texture;
-    };
+    positions_.reserve(places.all().size());
+    for (const Place& place : places.all()) positions_.emplace_back(float(place.location.longitude), float(place.location.latitude));
+}
+
+MapView::Pixels MapView::paint(const World& world, int width) {
+    Pixels out;
     auto ground = [&](std::size_t, float latitude, float longitude) { return ground_color(world, latitude, longitude); };
     auto water = [&](std::size_t, float latitude, float longitude) {
         return water_color(float(world.elevation(latitude, longitude)));
     };
-    const std::vector<bool> land = fill(world, false), lake = fill(world, true);
-    world_texture_ = upload(kWidth, paint(kWidth, [&](std::size_t i, float latitude, float longitude) {
+    // Yakında kıyı çizgiden kesilir; kara ve su ayrı durur.
+    out.ground = ::paint(kDetailWidth, ground);
+    out.water = ::paint(kDetailWidth, water);
+    const std::vector<bool> land = fill(world, false, width), lake = fill(world, true, width);
+    if (width == kDetailWidth) {  // telefonda: ikisinden kesilir, yeniden boyanmaz
+        const Color shallow = water_color(0);
+        const ImU32 lake_color = IM_COL32(int(shallow.r), int(shallow.g), int(shallow.b), 255);
+        out.world.resize(land.size());
+        for (std::size_t i = 0; i < land.size(); ++i) {
+            out.world[i] = lake[i] ? lake_color : land[i] ? out.ground[i] : out.water[i];
+        }
+        return out;
+    }
+    out.world = ::paint(width, [&](std::size_t i, float latitude, float longitude) {
         return lake[i] ? water_color(0) : land[i] ? ground(i, latitude, longitude) : water(i, latitude, longitude);
-    }));
-    // Yakında kıyı çizgiden kesilir; kara ve su ayrı durur. Rakım verisi bu kadar ayrıntılı.
-    ground_ = upload(kWidth / 2, paint(kWidth / 2, ground));
-    water_ = upload(kWidth / 2, paint(kWidth / 2, water));
+    });
+    return out;
+}
+
+void MapView::upload(Pixels pixels, void (*generate_mipmap)(unsigned target)) {
+    auto upload = [&](std::vector<ImU32>& image) {
+        const int height = int(std::lround(std::sqrt(image.size() / 2.0)));
+        unsigned texture = make_texture(generate_mipmap);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2 * height, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, image.data());
+        if (generate_mipmap) generate_mipmap(GL_TEXTURE_2D);
+        std::vector<ImU32>().swap(image);
+        return texture;
+    };
+    world_texture_ = upload(pixels.world);
+    ground_ = upload(pixels.ground);
+    water_ = upload(pixels.water);
     night_ = make_texture(false);
+    night_latitude_ = 1e9;  // gece yeniden boyansın
 }
 
 void MapView::show_world() { whole_world_ = true; }
@@ -172,6 +202,20 @@ void MapView::fly_to(double latitude, double longitude, float pixels_per_degree)
 void MapView::zoom(double factor) {
     whole_world_ = false;
     target_.scale *= factor;
+}
+
+void MapView::pinch(ImVec2 center, double ratio, ImVec2 pan) {
+    if (view_.scale == 0) return;
+    whole_world_ = false;
+    // Parmakların altındaki yer parmaklarla birlikte gider.
+    const double x = center.x - middle_.x, y = center.y - middle_.y;
+    const double longitude = view_.longitude + (x - pan.x) / view_.scale, latitude = view_.latitude - (y - pan.y) / view_.scale;
+    view_.scale *= ratio;
+    clamp(view_);
+    view_.longitude = longitude - x / view_.scale;
+    view_.latitude = latitude + y / view_.scale;
+    clamp(view_);
+    target_ = view_;
 }
 
 void MapView::clamp(View& view) const {
@@ -206,11 +250,15 @@ std::optional<MapView::Click> MapView::update(ImVec2 center_min, ImVec2 center_m
     if (view_.scale == 0) view_.scale = size_.x / 360;
     if (whole_world_) target_ = {latitude, view_.longitude - wrap(view_.longitude), 0};
 
+    density_ = std::max(1.0f, io.DisplayFramebufferScale.y);
+    const bool touch = io.MouseSource == ImGuiMouseSource_TouchScreen;
+    const float drag = touch ? kTouchDragPixels : kDragPixels, snap = touch ? kTouchSnapPixels : kSnapPixels;
+
     ImGui::SetCursorScreenPos(origin_);
     ImGui::InvisibleButton("harita", size_);
     hovered_ = ImGui::IsItemHovered();
     std::optional<Click> click;
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, kDragPixels)) {
+    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, drag)) {
         whole_world_ = false;
         view_.longitude -= io.MouseDelta.x / view_.scale;
         view_.latitude += io.MouseDelta.y / view_.scale;
@@ -218,9 +266,9 @@ std::optional<MapView::Click> MapView::update(ImVec2 center_min, ImVec2 center_m
         target_ = view_;
     }
     if (ImGui::IsItemDeactivated() && hovered_ &&
-        io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < kDragPixels * kDragPixels) {
+        io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < drag * drag) {
         click = Click{mouse_latitude(), mouse_longitude(), nullptr};
-        float best = kSnapPixels * kSnapPixels;
+        float best = snap * snap;
         for (const Label& label : labels_) {
             float dx = label.point.x - io.MousePos.x, dy = label.point.y - io.MousePos.y;
             if (dx * dx + dy * dy < best) best = dx * dx + dy * dy, click->place = label.place;
@@ -247,6 +295,7 @@ std::optional<MapView::Click> MapView::update(ImVec2 center_min, ImVec2 center_m
     view_.longitude += (target_.longitude - view_.longitude) * s;
     view_.latitude += (target_.latitude - view_.latitude) * s;
     clamp(view_);
+    if (!moving()) view_ = target_;
     return click;
 }
 
@@ -259,14 +308,11 @@ void MapView::draw_texture(ImDrawList* list, unsigned texture) const {
 }
 
 void MapView::draw_line(ImDrawList* list, const Borders::Line& line, ImU32 color, float width) const {
-    const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale;
-    const double east = west + size_.x / view_.scale;
-    const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;
-    const double south = north - size_.y / view_.scale;
     const World::Point &low = line.low, &high = line.high;
-    if (low.latitude > north || high.latitude < south) return;
-    if (std::max(high.latitude - low.latitude, high.longitude - low.longitude) * view_.scale < 1.5) return;
-    const float detail = float(kDetailPixels / view_.scale);
+    if (low.latitude > north_ || high.latitude < south_) return;
+    const double west = west_, east = east_;
+    if (std::max(high.latitude - low.latitude, high.longitude - low.longitude) * view_.scale * density_ < 1.5) return;
+    const float detail = float(kDetailPixels / view_.scale);  // çizginin kalınlığına göre; daha incesi diken diken olur
     for (double shift = std::ceil((west - high.longitude) / 360) * 360; low.longitude + shift <= east; shift += 360) {
         for (std::size_t i = 0; i < line.count; ++i) {
             if (line.detail[i] < detail) continue;
@@ -283,31 +329,32 @@ void MapView::draw_line(ImDrawList* list, const Borders::Line& line, ImU32 color
 
 // Çizgilerin, her piksel satırını kestiği boylamlar; soldan sağa, çift sayıda.
 void MapView::cut_rows(Borders::Kind kind, std::vector<std::vector<float>>& rows) const {
-    const int height = int(size_.y);
+    const int height = int(size_.y * density_);  // ekranın pikselleri
+    const double pixels = view_.scale * density_;  // derece başına
     const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;  // en üst satır
     const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale, east = west + size_.x / view_.scale;
     // Ekranın solunda kalan çizgilerin yeri değil, yalnız tek mi çift mi kestiği önemlidir;
     // sağda kalanlar hiç önemli değildir. Tarih çizgisi görünüyorsa hepsi gerekir.
     const bool whole = west < -180 || east > 180;
-    const float detail = float(kDetailPixels / view_.scale);  // çizilen kıyıyla aynı noktalar
+    const float detail = float(kDetailPixels / pixels);  // çizilen kıyıyla aynı noktalar
     rows.resize(height);  // bellek kareler arasında yeniden kullanılır
     for (auto& row : rows) row.clear();
     std::vector<char> inside(height, 0);
     for (const Borders::Line& line : borders_.lines(kind)) {
-        if (line.low.latitude > north || line.high.latitude < north - height / view_.scale) continue;
+        if (line.low.latitude > north || line.high.latitude < north - height / pixels) continue;
         if (!whole && line.low.longitude > east) continue;
         const bool left = !whole && line.high.longitude < west;
         auto cut = [&](const World::Point* a, const World::Point* b) {
             if (a->latitude < b->latitude) std::swap(a, b);
-            int first = int(std::max(0.0, std::ceil((north - a->latitude) * view_.scale - 0.5)));
-            int last = int(std::min<double>(height, std::ceil((north - b->latitude) * view_.scale - 0.5)));
+            int first = int(std::max(0.0, std::ceil((north - a->latitude) * pixels - 0.5)));
+            int last = int(std::min<double>(height, std::ceil((north - b->latitude) * pixels - 0.5)));
             if (first >= last) return;
             if (left) {
                 for (int row = first; row < last; ++row) inside[row] ^= 1;
                 return;
             }
-            const double step = (b->longitude - a->longitude) / ((a->latitude - b->latitude) * view_.scale);
-            double longitude = a->longitude + step * ((a->latitude - north) * view_.scale + first + 0.5);
+            const double step = (b->longitude - a->longitude) / ((a->latitude - b->latitude) * pixels);
+            double longitude = a->longitude + step * ((a->latitude - north) * pixels + first + 0.5);
             for (int row = first; row < last; ++row, longitude += step) rows[row].push_back(float(longitude));
         };
         if (left) {  // yalnız iki uç yeter: aradaki gidiş dönüşler birbirini götürür
@@ -336,15 +383,16 @@ void MapView::draw_ground(ImDrawList* list) {
     const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale, east = west + size_.x / view_.scale;
     const bool whole = west < -180 || east > 180;
     list->PushTextureID(ImTextureID(ground_));
-    for (int row = 0; row < int(size_.y); ++row) {
+    const float line = float(1 / density_);  // bir ekran satırı, dp
+    for (int row = 0; row < int(coast_cuts_.size()); ++row) {
         const std::vector<float>&coast = coast_cuts_[row], &lakes = lake_cuts_[row];
-        const float v = float((90 - north + (row + 0.5) / view_.scale) / 180), y = origin_.y + row;
+        const float v = float((90 - north + (row + 0.5) * line / view_.scale) / 180), y = origin_.y + row * line;
         auto draw = [&](double left, double right) {
             left = std::max(left, west), right = std::min(right, east);
             if (left >= right) return;
             list->PrimReserve(6, 4);
             list->PrimRectUV(ImVec2(origin_.x + float((left - west) * view_.scale), y),
-                             ImVec2(origin_.x + float((right - west) * view_.scale), y + 1),
+                             ImVec2(origin_.x + float((right - west) * view_.scale), y + line),
                              ImVec2(float((left + 180) / 360), v), ImVec2(float((right + 180) / 360), v), IM_COL32_WHITE);
         };
         auto span = [&](double from, double to) {
@@ -366,6 +414,9 @@ void MapView::draw_ground(ImDrawList* list) {
 }
 
 void MapView::draw_land(ImDrawList* list) {
+    // Görünen aralık; on binlerce çizginin her biri için yeniden hesaplanmaz.
+    west_ = view_.longitude - (middle_.x - origin_.x) / view_.scale, east_ = west_ + size_.x / view_.scale;
+    north_ = view_.latitude + (middle_.y - origin_.y) / view_.scale, south_ = north_ - size_.y / view_.scale;
     const bool close = view_.scale > kProvinceScale;
     draw_texture(list, close ? water_ : world_texture_);
     if (!close) {
@@ -447,7 +498,16 @@ void MapView::find_labels(ImFont* font) {
     labels_.clear();
     std::vector<ImVec4> boxes;
     int examined = 0;
-    for (const Place& place : places_.all()) {
+    // Yuvarlama payıyla görünen aralık; kesin sınama aşağıdadır.
+    const float north = float(view_.latitude + (middle_.y - origin_.y) / view_.scale + 0.01);
+    const float south = float(north - size_.y / view_.scale - 0.02);
+    const float west = float(wrap(view_.longitude - (middle_.x - origin_.x) / view_.scale - 0.01));
+    const float width = float(size_.x / view_.scale + 0.02);
+    for (std::size_t i = 0; i < positions_.size(); ++i) {
+        if (positions_[i].y > north || positions_[i].y < south) continue;
+        const float east = positions_[i].x - west;  // batı kenarından uzaklık
+        if ((east < 0 ? east + 360 : east) > width) continue;
+        const Place& place = places_.all()[i];
         ImVec2 point = screen(place.location.latitude, place.location.longitude);
         if (point.x < origin_.x || point.x > origin_.x + size_.x || point.y < origin_.y ||
             point.y > origin_.y + size_.y) continue;

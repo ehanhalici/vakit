@@ -44,13 +44,13 @@ public:
 
 private:
     struct Key {
-        std::string text;    // sade yazılış: " ad öbür ad bölge ülke "
-        std::size_t other;   // öbür adın başı
-        std::size_t names;   // adların sonu
+        std::uint32_t start;         // plain_ içindeki yeri; bir sonrakinin başında biter
+        std::uint16_t other, names;  // öbür adın başı, adların sonu
     };
 
     std::string data_;
-    std::vector<Key> keys_;
+    std::string plain_;      // yerlerin sade yazılışı art arda: " ad öbür ad bölge ülke "
+    std::vector<Key> keys_;  // yer sayısından bir fazla
     std::vector<Place> places_;
     std::vector<std::pair<std::string_view, std::string_view>> countries_;
 

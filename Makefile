@@ -1,65 +1,43 @@
-CXX ?= g++
-CC ?= gcc
-CXXFLAGS = -std=c++17 -O2 -Wall -Wextra
-SOFA = sofa/20231011/c/src
-BUILD = build
+# Derleme tanımı CMakeLists.txt'dedir; bu dosya yalnız alışılmış komutları ona bağlar.
+PC = build/pc
 
-SOFA_OBJS = $(patsubst $(SOFA)/%.c,$(BUILD)/sofa/%.o,$(filter-out $(SOFA)/t_sofa_c.c,$(wildcard $(SOFA)/*.c)))
-CORE_OBJS = $(BUILD)/sun.o $(BUILD)/moon.o $(BUILD)/prayer.o $(BUILD)/hijri.o $(BUILD)/places.o \
-	$(BUILD)/settings.o
-LIB = $(BUILD)/libvakit.a
-TESTS = $(BUILD)/test_settings $(BUILD)/test_places $(BUILD)/test_sun $(BUILD)/test_moon $(BUILD)/test_hijri $(BUILD)/test_prayer \
-	$(BUILD)/test_diyanet
+# Android araçları ortamda yoksa android/shell.nix getirir.
+ANDROID_RUN = $(if $(ANDROID_NDK_ROOT),sh -c,nix-shell android/shell.nix --run)
+GRADLE = gradle -p android --project-cache-dir ../build/android/.gradle
+APK = build/android/gradle/outputs/apk/debug/vakit-debug.apk
 
-# ImGui arayüzü. Silinince bu bölüm, main.cpp, ui/ ve imgui/ gider.
-UI_SRCS = main.cpp ui/map.cpp imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp \
-	imgui/imgui_widgets.cpp imgui/backends/imgui_impl_glfw.cpp \
-	imgui/backends/imgui_impl_opengl3.cpp
-UI_OBJS = $(patsubst %.cpp,$(BUILD)/ui/%.o,$(UI_SRCS))
-
-.PHONY: all run lib test clean moon-data
+.PHONY: all main run test moon-data clean android android-install android-release
 
 all: main
+
+$(PC)/Makefile: CMakeLists.txt
+	cmake -S . -B $(PC) -G "Unix Makefiles"
+
+main: $(PC)/Makefile
+	+cmake --build $(PC) --target main
 
 run: main
 	./main
 
-lib: $(LIB)
+# `make -j8 test` hepsini aynı anda çalıştırır.
+test: $(PC)/Makefile
+	+cmake --build $(PC) --target check
 
-# `make -j5 test` hepsini aynı anda çalıştırır.
-test: $(TESTS:%=run-%)
+moon-data: $(PC)/Makefile
+	+cmake --build $(PC) --target build_moon
+	$(PC)/build_moon 16 17 src/moon_data.inc
 
-run-$(BUILD)/test_%: $(BUILD)/test_%
-	$<
+# Telefona doğrudan kurulan deneme paketi
+android:
+	$(ANDROID_RUN) '$(GRADLE) assembleDebug'
+	@echo "Hazır: $(APK)"
 
-main: $(UI_OBJS) $(LIB)
-	$(CXX) $^ -lglfw -lGL -ldl -lpthread -o $@
+android-install: android
+	$(ANDROID_RUN) 'adb install -r $(APK)'
 
-$(LIB): $(CORE_OBJS) $(SOFA_OBJS)
-	rm -f $@
-	ar rcs $@ $^
-
-$(BUILD)/sofa/%.o: $(SOFA)/%.c
-	@mkdir -p $(@D)
-	$(CC) -O2 -c $< -o $@
-
-$(BUILD)/%.o: src/%.cpp
-	@mkdir -p $(@D)
-	$(CXX) $(CXXFLAGS) -MMD -I$(SOFA) -c $< -o $@
-
-$(BUILD)/ui/%.o: %.cpp
-	@mkdir -p $(@D)
-	$(CXX) -std=c++17 -O2 -Wall -MMD -Iimgui -Iimgui/backends -c $< -o $@
-
-$(BUILD)/test_%: tests/test_%.cpp tests/check.hpp $(LIB)
-	$(CXX) $(CXXFLAGS) -I$(SOFA) -pthread $< $(LIB) -o $@
-
-# src/moon_data.inc depoda durur; yalnız yeniden üretmek için (önce tools/fetch_moon_vectors.py).
-moon-data: tools/build_moon.cpp $(SOFA_OBJS)
-	$(CXX) $(CXXFLAGS) -I$(SOFA) $^ -o $(BUILD)/build_moon
-	$(BUILD)/build_moon 16 17 src/moon_data.inc
+# Play paketi; android/keystore.properties varsa imzalanır
+android-release:
+	$(ANDROID_RUN) '$(GRADLE) bundleRelease'
 
 clean:
-	rm -rf $(BUILD) main
-
--include $(CORE_OBJS:.o=.d) $(UI_OBJS:.o=.d)
+	rm -rf build main

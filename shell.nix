@@ -9,6 +9,7 @@ in
 pkgs.mkShell {
   buildInputs = [
     pkgs.bear
+    pkgs.cmake
   ] ++ libs;
 
   shellHook = ''

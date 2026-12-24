@@ -14,12 +14,12 @@ namespace {
 constexpr double kDegree = 0.017453292519943295;  // radyan
 constexpr double kEarthRadiusKm = 6371;
 
-std::vector<std::string_view> split(std::string_view line, char separator) {
-    std::vector<std::string_view> fields;
+void split(std::string_view line, char separator, std::vector<std::string_view>& fields) {
+    fields.clear();
     for (;;) {
         std::size_t end = line.find(separator);
         fields.push_back(line.substr(0, end));
-        if (end == std::string_view::npos) return fields;
+        if (end == std::string_view::npos) return;
         line.remove_prefix(end + 1);
     }
 }
@@ -161,28 +161,39 @@ Places::Places(std::string data) : data_(std::move(data)) {
         rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
         return text;
     };
-    std::vector<std::string_view> zones = split(line(), '\t'), regions = split(line(), '\t');
-    for (std::string_view country : split(line(), '\t')) {
+    std::vector<std::string_view> zones, regions, f;
+    split(line(), '\t', zones);
+    split(line(), '\t', regions);
+    split(line(), '\t', f);
+    for (std::string_view country : f) {
         if (country.size() < 3) throw std::runtime_error("yer dosyası bozuk");
         countries_.push_back({country.substr(0, 2), country.substr(3)});
     }
+    const std::size_t count = std::count(rest.begin(), rest.end(), '\n') + 1;
+    places_.reserve(count), keys_.reserve(count + 1), plain_.reserve(rest.size());
+    auto add_key = [&] { keys_.push_back({std::uint32_t(plain_.size()), 0, 0}); };
     while (!rest.empty()) {
-        std::vector<std::string_view> f = split(line(), '\t');
+        split(line(), '\t', f);
         if (f.size() != 9) throw std::runtime_error("yer dosyası bozuk");
         Place place{f[0], f[1], regions.at(parse_integer(f[3])), zones.at(parse_integer(f[4])), f[2],
                     {parse_decimal(f[5]), parse_decimal(f[6]), parse_decimal(f[7])},
                     parse_integer(f[8])};
-        Key key{" ", 0, 0};
-        append_plain(key.text, place.name);
-        key.other = key.text.size() - 1;
-        append_plain(key.text, place.other_name);
-        key.names = key.text.size() - 1;
-        append_plain(key.text, place.region);
-        append_plain(key.text, country_name(place.country));
+        add_key();
+        Key& key = keys_.back();
+        auto length = [&] { return std::uint16_t(plain_.size() - key.start - 1); };
+        plain_ += ' ';
+        append_plain(plain_, place.name);
+        key.other = length();
+        append_plain(plain_, place.other_name);
+        key.names = length();
+        append_plain(plain_, place.region);
+        append_plain(plain_, country_name(place.country));
         places_.push_back(place);
-        keys_.push_back(std::move(key));
     }
+    add_key();
+    plain_.shrink_to_fit();
 
+    tree_.reserve(places_.size());
     std::map<std::string_view, std::vector<Node>> countries;
     for (const Place& place : places_) {
         Node node{{}, int(tree_.size())};
@@ -257,12 +268,13 @@ std::vector<const Place*> Places::search(std::string_view text, std::size_t limi
     std::vector<const Place*> found[3];  // adı tam uyan, adında geçen, yalnız bölgesi uyan
     for (std::size_t i = 0; i < places_.size(); ++i) {
         const Key& key = keys_[i];
+        const std::string_view name = std::string_view(plain_).substr(key.start, keys_[i + 1].start - key.start);
         if (!std::all_of(words.begin(), words.end(), [&](const std::string& word) {
-                return key.text.find(word) != std::string::npos;
+                return name.find(word) != std::string_view::npos;
             })) continue;
-        int tier = key.text.find(words[0]) >= key.names ? 2
-                   : key.text.compare(0, plain.size(), plain) == 0 ||
-                             key.text.compare(key.other, plain.size(), plain) == 0 ? 0 : 1;
+        int tier = name.find(words[0]) >= key.names ? 2
+                   : name.compare(0, plain.size(), plain) == 0 ||
+                             name.compare(key.other, plain.size(), plain) == 0 ? 0 : 1;
         if (found[tier].size() < limit) found[tier].push_back(&places_[i]);
         if (found[0].size() == limit) break;
     }

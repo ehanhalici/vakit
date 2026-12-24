@@ -2,3 +2,6 @@
 main
 compile_commands.json
 build/
+android/keystore.properties
+*.jks
+*.keystore

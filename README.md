@@ -67,3 +67,15 @@ make -j8
 ```
 
 `--recursive` unutulduysa önce `git submodule update --init` çalıştırılır. Hesapları denetleyen testler `make -j8 test` ile çalışır.
+
+## Android
+
+Uygulama Android 8.0 ve üstünde çalışır; internet, konum ve depolama izni istemez. Derleme araçlarını `make` kendisi getirir. İlk çalıştırma yaklaşık 2 GB indirir ve Android SDK lisansının kabul edildiği anlamına gelir.
+
+```bash
+make android
+```
+
+USB hata ayıklaması açık bir telefona `make android-install` kurar.
+
+`make android-release` Google Play'e yüklenecek paketi (AAB) üretir. Paket, `android/keystore.properties` dosyasında `storeFile`, `storePassword`, `keyAlias` ve `keyPassword` yazılıysa imzalanır; bu dosya depoya girmez.
