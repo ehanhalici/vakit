@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <future>
 #include <map>
@@ -780,24 +781,48 @@ void render(const Places& places, const World& world, MapView& map) {
     if (mode == Mode::Select) show_search(places, world, map);
 }
 
-std::string read_file(const char* path) {
+// data/ programın yanındadır; program hangi klasörden açılırsa açılsın bulunmalı.
+std::string read_file(const char* name) {
+    std::error_code error;  // /proc yoksa çalışılan klasöre bakılır
+    const std::filesystem::path path = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / name;
     std::ifstream file(path, std::ios::binary);
     std::stringstream content;
-    if (!file || !(content << file.rdbuf())) throw std::runtime_error(std::string(path) + " okunamadı");
+    if (!file || !(content << file.rdbuf())) throw std::runtime_error(path.string() + " okunamadı");
     return content.str();
+}
+
+// İşletim sisteminin varsayılan yazı tipi; bulunamazsa boş.
+std::string system_font() {
+#ifdef __APPLE__
+    return "/System/Library/Fonts/Helvetica.ttc";
+#else
+    std::string path;
+    if (std::FILE* pipe = popen("fc-match -f '%{file}'", "r")) {
+        char part[512];
+        while (std::fgets(part, sizeof part, pipe)) path += part;
+        pclose(pipe);
+    }
+    return path;
+#endif
 }
 
 void load_fonts() {
     static const ImWchar all[] = {0x20, 0x24F, 0x2B0, 0x36F, 0x400, 0x45F, 0x1E00, 0x1EFF, 0x2010, 0x2044, 0x2248, 0x2248, 0};
     static const ImWchar turkish[] = {0x20, 0x17F, 0x2010, 0x203A, 0x2248, 0x2248, 0};
-    ImFontAtlas* atlas = ImGui::GetIO().Fonts;
-    const char* path = "monospace.medium.ttf";
-    fonts.body = atlas->AddFontFromFileTTF(path, 19, nullptr, all);
-    ImFontConfig bold;  // yazı tipi ince; küçük boyda okunsun diye koyulaştırılır
-    bold.RasterizerMultiply = 1.6f;
-    fonts.small = atlas->AddFontFromFileTTF(path, 16, &bold, all);
-    fonts.large = atlas->AddFontFromFileTTF(path, 27, nullptr, all);
-    fonts.huge = atlas->AddFontFromFileTTF(path, 46, nullptr, turkish);
+    const std::string path = system_font();
+    const bool found = std::ifstream(path).good();
+    if (!found) std::fprintf(stderr, "vakit: sistemin yazı tipi bulunamadı, ImGui'ninki kullanılıyor\n");
+    auto load = [&](float size, const ImWchar* ranges) {
+        ImFontAtlas* atlas = ImGui::GetIO().Fonts;
+        if (found) return atlas->AddFontFromFileTTF(path.c_str(), size, nullptr, ranges);
+        ImFontConfig config;
+        config.SizePixels = size;
+        return atlas->AddFontDefault(&config);
+    };
+    fonts.body = load(19, all);
+    fonts.small = load(16, all);
+    fonts.large = load(27, all);
+    fonts.huge = load(46, turkish);
 }
 
 void set_style() {
