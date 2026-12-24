@@ -50,7 +50,7 @@ Hicri tarih ve gün adı gece yarısı değil, akşam vaktinde değişir: perşe
 
 ### Harita ve yerler
 
-Yaklaşık 238 bin şehir, ilçe ve kasaba vardır. Tıklanan noktanın adı ve saat dilimi en yakın yerleşimden alınır, vakitler ise tam o noktaya göre hesaplanır. ≈ ile gösterilen rakımlar yaklaşıktır.
+Yaklaşık 238 bin şehir, ilçe ve kasaba vardır. Tıklanan noktanın adı ve saat dilimi en yakın yerleşimden alınır, vakitler ise tam o noktaya göre hesaplanır. Saat dilimi kuralları (IANA) programla birlikte gelir; cihazınki daha yeniyse o kullanılır. ≈ ile gösterilen rakımlar yaklaşıktır.
 
 Kaynaklar: yerler [GeoNames](https://www.geonames.org) (CC BY 4.0) ve Diyanet yer listesi, il ve ilçe sınırları [geoBoundaries](https://www.geoboundaries.org) (CC BY 4.0, sadeleştirilmiş), ülkeler ve göller [Natural Earth](https://www.naturalearthdata.com), rakım NOAA ETOPO1.
 

@@ -1,5 +1,6 @@
 // Saat dilimi okuyucusunu, işletim sisteminin güncel tz veritabanıyla karşılaştırır.
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <random>
@@ -41,6 +42,69 @@ void test_known(const std::string& zones) {
     check(thrown, "bilinmeyen ad hata verir");
 }
 
+// 64 bitlik bölümünde tek fark bulunan en küçük TZif dosyası
+std::string tiny_tzif(int hours, const std::string& rule) {
+    const std::string header = std::string("TZif2") + std::string(15, '\0'), counts(16, '\0'), one("\0\0\0\1", 4);
+    const int seconds = hours * 3600;
+    std::string type;
+    for (int shift : {24, 16, 8, 0}) type += char(seconds >> shift & 0xFF);
+    type += std::string(2, '\0');
+    const std::string part = header + counts + one + one + type + std::string(1, '\0');
+    return part + part + "\n" + rule + "\n";
+}
+
+// Hangi listenin seçildiği; sisteminki uydurmadır, İstanbul'u UTC+9 gösterir.
+void test_choice(const std::string& zones) {
+    const double now = at(2026, 12, 24, 12);
+    auto offset = [&](const std::string& version, const std::string& content, const char* name = "Europe/Istanbul") {
+        const ZoneList list(zones, {version, [content](const std::string& asked) { return asked == "Europe/Istanbul" ? content : std::string(); }});
+        return list.find(name).offset(now) / 3600;
+    };
+    const std::string nine = tiny_tzif(9, "<+09>-9");
+    const ZoneList alone(zones, SystemZones{});
+    const std::string own = alone.version();
+    check(own.size() == 5 && !alone.from_system(), "programın sürümü okunur: '%s'", own.c_str());
+    check(offset("2099a", nine) == 9, "sisteminki yeniyse o kullanılır");
+    check(offset(own + "a", nine) == 9 && offset(own.substr(0, 4) + "z", nine) == 9, "aynı yılın sonraki sürümü yenidir");
+    check(offset("2017b", nine) == 3, "sisteminki eskiyse programınki kullanılır");
+    check(offset(own, nine) == 3 && offset("", nine) == 3, "eşitse veya sistemde yoksa programınki kullanılır");
+    check(offset("2099a", tiny_tzif(9, "")) == 9, "kuralsız dosyada son fark sürer");
+    check(offset("2099a", nine, "America/New_York") == -5, "sistemde bulunmayan yer programdan okunur");
+    check(offset("2099a", nine, "Etc/GMT-3") == 3, "sabit farklar aranmaz");
+    for (std::size_t size = 0; size < nine.size(); ++size) {
+        check(offset("2099a", nine.substr(0, size)) == 3, "yarım dosyada (%zu bayt) programınki kullanılır", size);
+    }
+    // Rastgele bozulan dosya hata verebilir ama çökmemeli.
+    std::mt19937 random(2);
+    for (int i = 0; i < 20000; ++i) {
+        std::string broken = nine;
+        for (int j = 0; j < 3; ++j) broken[random() % broken.size()] = char(random());
+        try { TimeZone::from_tzif(broken).offset(now); } catch (const std::runtime_error&) {}
+    }
+}
+
+// Cihazın gerçek listesindeki her dilim okunabilmeli.
+void test_device(const std::string& zones, const std::vector<std::string>& names) {
+    const SystemZones system = system_zones();
+    const ZoneList chosen(zones);
+    std::printf("  Sistemin listesi: %s; kullanılan: %s (%s)\n", system.version.empty() ? "yok" : system.version.c_str(),
+                chosen.version().c_str(), chosen.from_system() ? "sistemin" : "programın");
+    if (system.version.empty()) return;
+    int read = 0, different = 0;
+    for (const std::string& name : names) {
+        const std::string content = system.read(name);
+        if (content.empty() || name.rfind("Etc/GMT", 0) == 0) continue;
+        const TimeZone theirs = TimeZone::from_tzif(content), ours(zones, name);
+        ++read;
+        bool same = true;
+        for (double time = at(1970, 1, 1, 0); time < at(2100, 1, 1, 0); time += 5 * 86400) same &= theirs.offset(time) == ours.offset(time);
+        different += !same;
+    }
+    std::printf("  %d dilim okundu, %d tanesi programınkinden farklı\n", read, different);
+    check(read > 300, "sistemin listesi okunur");
+    if (system.version == ZoneList(zones, {}).version()) check(different == 0, "aynı sürümde fark olmaz");
+}
+
 // Telefonların kendi verisi eski olabildiğinden yalnız bilgisayarda
 void test_system(const std::string& zones, const std::vector<std::string>& names) {
     std::mt19937 random(1);
@@ -80,6 +144,8 @@ int main() {
     for (const std::string& name : split(places.substr(0, places.find('\n')), '\t')) if (!name.empty()) names.push_back(name);
     check(names.size() > 300, "yer listesindeki saat dilimleri");
     for (const std::string& name : names) TimeZone(zones, name);  // hepsi bulunur ve okunur
+    test_choice(zones);
+    test_device(zones, names);
 #ifndef __ANDROID__
     test_system(zones, names);
 #endif

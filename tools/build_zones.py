@@ -2,7 +2,8 @@
 """data/zones.tsv: data/places.tsv'de geçen saat dilimlerinin UTC farkları.
 
 Telefonların kendi saat dilimi verisi yıllarca eski kalabildiği ve Windows'ta IANA verisi
-bulunmadığı için veri programla gelir. Kaynak, IANA tz veritabanıdır (kamu malı):
+bulunmadığı için veri programla gelir; sisteminki daha yeniyse program onu kullanır. İlk satırdaki
+sürüm bunun içindir. Kaynak, IANA tz veritabanıdır (kamu malı):
 
     python3 tools/build_zones.py /etc/zoneinfo/tzdata.zi
 

@@ -173,7 +173,7 @@ struct Now {
 } now;
 constexpr double kPathStep = 1800, kMarkStep = 3 * 3600;
 
-std::string zones;   // data/zones.tsv
+ZoneList zones;
 TimeZone zone;       // seçili yerin
 
 struct Clock {
@@ -280,7 +280,7 @@ std::string name_text(const Spot& s) { return s.distance > 0 ? s.name + format("
 
 void select_spot(Spot next) {
     spot = std::move(next);
-    zone = TimeZone(zones, spot.zone);
+    zone = zones.find(std::string(spot.zone));
     calendar = std::make_unique<PrayerCalendar>(spot.location, spot.country);
     day.date = {};  // günü yeniden hesaplat
 }
@@ -1170,7 +1170,7 @@ void App::load() {
     if (data_) {  // bağlam kayboldu; yalnız resimler gerekir
         data_->pixels = MapView::paint(data_->world, host_.map_width);
     } else {
-        zones = host_.read_file("data/zones.tsv");
+        zones = ZoneList(host_.read_file("data/zones.tsv"));
         auto data = std::make_unique<Data>(host_);
         restore_spot(*data->places, data->world);
         data_ = std::move(data);

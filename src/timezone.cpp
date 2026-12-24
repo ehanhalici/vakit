@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdint>
+#include <fstream>
+#include <memory>
 #include <stdexcept>
 
 #include "sun.hpp"
@@ -57,6 +60,55 @@ struct Reader {
     }
 };
 
+// 4 veya 8 baytlık işaretli sayı
+std::int64_t big_endian(std::string_view bytes) {
+    std::uint64_t value = 0;
+    for (char byte : bytes) value = value << 8 | static_cast<unsigned char>(byte);
+    return bytes.size() == 4 ? std::int32_t(std::uint32_t(value)) : std::int64_t(value);
+}
+
+// "tzdata2017b" veya "# version 2026e" içindeki sürüm; yoksa boş. Sürümler harf sırasıyla karşılaştırılır.
+std::string find_version(std::string_view text) {
+    auto digit = [&](std::size_t i) { return i < text.size() && text[i] >= '0' && text[i] <= '9'; };
+    for (std::size_t at = 0; at < text.size(); ++at) {
+        if (!digit(at)) continue;
+        std::size_t end = at;
+        while (digit(end)) ++end;
+        if (end - at != 4) return {};
+        while (end < text.size() && text[end] >= 'a' && text[end] <= 'z') ++end;
+        return end - at > 4 ? std::string(text.substr(at, end - at)) : std::string();
+    }
+    return {};
+}
+
+// Dosyanın içeriği, en çok `limit` bayt; okunamazsa boş.
+std::string read_file(const std::string& path, std::size_t limit = 1 << 22) {
+    std::ifstream file(path, std::ios::binary);
+    std::string content;
+    char part[4096];
+    while (content.size() < limit && file) {
+        file.read(part, std::streamsize(std::min(sizeof part, limit - content.size())));
+        content.append(part, std::size_t(file.gcount()));
+    }
+    return content;
+}
+
+// Android bütün dilimleri tek dosyada tutar: "tzdata2017b", dizinin ve verinin yeri, sonra
+// 52 baytlık satırlar (40 bayt ad, verideki yeri, uzunluğu, boş).
+std::string read_bundle(std::string_view bundle, std::string_view name) {
+    if (bundle.size() < 24) return {};
+    auto number = [&](std::size_t at) { return std::size_t(std::uint32_t(big_endian(bundle.substr(at, 4)))); };
+    const std::size_t index = number(12), data = number(16);
+    if (index > data || data > bundle.size()) return {};
+    for (std::size_t at = index; at + 52 <= data; at += 52) {
+        const std::string_view field = bundle.substr(at, 40);
+        if (field.substr(0, field.find('\0')) != name) continue;
+        const std::size_t start = data + number(at + 40), length = number(at + 44);
+        return start <= bundle.size() && length <= bundle.size() - start ? std::string(bundle.substr(start, length)) : std::string();
+    }
+    return {};
+}
+
 }  // namespace
 
 TimeZone::TimeZone(std::string_view zones, std::string_view name) {
@@ -81,6 +133,53 @@ TimeZone::TimeZone(std::string_view zones, std::string_view name) {
         line.take(' ');
     }
 
+    read_rule(rule.text);
+}
+
+TimeZone TimeZone::from_tzif(std::string_view data) {
+    auto broken = [] { return std::runtime_error("saat dilimi dosyası bozuk"); };
+    auto take = [&](std::size_t bytes) {
+        if (bytes > data.size()) throw broken();
+        const std::string_view part = data.substr(0, bytes);
+        data.remove_prefix(bytes);
+        return part;
+    };
+    struct Header {
+        char version;
+        std::size_t universal, standard, leaps, times, types, letters;
+    };
+    auto header = [&] {
+        const std::string_view text = take(44);
+        if (text.substr(0, 4) != "TZif") throw broken();
+        auto count = [&](int i) { return std::size_t(std::uint32_t(big_endian(text.substr(20 + 4 * i, 4)))); };
+        return Header{text[4], count(0), count(1), count(2), count(3), count(4), count(5)};
+    };
+    const Header old = header();  // 32 bitlik bölüm atlanır
+    if (old.version < '2') throw broken();
+    take(old.times * 5 + old.types * 6 + old.letters + old.leaps * 8 + old.standard + old.universal);
+    const Header h = header();
+    const std::string_view times = take(h.times * 8), indices = take(h.times), types = take(h.types * 6);
+    take(h.letters + h.leaps * 12 + h.standard + h.universal);
+    if (h.types == 0 || data.size() < 2 || data.front() != '\n' || data.find('\n', 1) == std::string_view::npos) throw broken();
+
+    auto type = [&](std::size_t i) {
+        if (i >= h.types) throw broken();
+        return int(big_endian(types.substr(i * 6, 4)));
+    };
+    TimeZone zone;
+    zone.first_ = type(0);
+    for (std::size_t i = 0; i < h.times; ++i) {
+        zone.transitions_.push_back({double(big_endian(times.substr(i * 8, 8))), type(static_cast<unsigned char>(indices[i]))});
+        if (i > 0 && zone.transitions_[i].time <= zone.transitions_[i - 1].time) throw broken();
+    }
+    const std::string_view rule = data.substr(1, data.find('\n', 1) - 1);
+    if (rule.empty()) zone.standard_ = h.times ? zone.transitions_.back().offset : zone.first_;
+    else zone.read_rule(rule);
+    return zone;
+}
+
+void TimeZone::read_rule(std::string_view text) {
+    Reader rule{text};
     // POSIX TZ: farkların işareti terstir, yaz saati belirtilmezse bir saattir.
     rule.name();
     standard_ = -rule.clock();
@@ -140,6 +239,42 @@ double TimeZone::from_local(double local) const {
     if (offset(local - before) == before) return local - before;
     if (offset(local - after) == after) return local - after;
     return local - before;
+}
+
+SystemZones system_zones() {
+    SystemZones best;
+    // Android: güncellenen modül, sonra sistemle gelen
+    for (const char* path : {"/apex/com.android.tzdata/etc/tz/tzdata", "/system/usr/share/zoneinfo/tzdata"}) {
+        const std::string version = find_version(read_file(path, 12));
+        if (version <= best.version) continue;
+        best = {version, [bundle = std::make_shared<const std::string>(read_file(path))](const std::string& name) {
+                    return read_bundle(*bundle, name);
+                }};
+    }
+    // Linux ve macOS: her dilim ayrı dosya; sürüm tzdata.zi'nin ilk satırında veya +VERSION'da
+    for (const std::string folder : {"/usr/share/zoneinfo/", "/etc/zoneinfo/"}) {
+        for (const char* file : {"tzdata.zi", "+VERSION"}) {
+            const std::string version = find_version(read_file(folder + file, 32));
+            if (version <= best.version) continue;
+            best = {version, [folder](const std::string& name) { return read_file(folder + name); }};
+        }
+    }
+    return best;
+}
+
+ZoneList::ZoneList(std::string zones, SystemZones system)
+    : zones_(std::move(zones)), version_(find_version(std::string_view(zones_).substr(0, zones_.find('\n')))) {
+    if (system.version > version_) version_ = std::move(system.version), system_ = std::move(system.read);
+}
+
+TimeZone ZoneList::find(const std::string& name) const {
+    if (system_ && name.rfind("Etc/GMT", 0) != 0) {
+        try {
+            return TimeZone::from_tzif(system_(name));
+        } catch (const std::runtime_error&) {
+        }
+    }
+    return TimeZone(zones_, name);
 }
 
 }  // namespace vakit
