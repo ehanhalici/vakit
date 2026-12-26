@@ -18,6 +18,7 @@ public:
 
     void load();             // verileri okur, haritayı boyar; GL kullanmaz, uzun sürer
     void create_graphics();  // boyananları ekran kartına yükler
+    void hide();             // pencere görünmüyor; bağlam gitmeden çağrılır, bellek bırakılır
     void lose_graphics() { ready_ = false; }  // GL bağlamı gitti; load() ve create_graphics() yeniden gerekir
     void frame();            // create_graphics() çağrılana dek bekleme ekranı
 

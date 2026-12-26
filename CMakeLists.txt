@@ -41,7 +41,7 @@ if(ANDROID)
   target_link_libraries(imgui PUBLIC GLESv3)
 endif()
 
-add_library(vakit_ui STATIC ui/app.cpp ui/map.cpp)
+add_library(vakit_ui STATIC ui/app.cpp ui/gl.cpp ui/map.cpp)
 target_compile_options(vakit_ui PRIVATE -Wall)
 target_link_libraries(vakit_ui PUBLIC vakit_core imgui)
 

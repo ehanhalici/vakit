@@ -2,10 +2,13 @@
 // yer adları, gece ve vakit örtüsü. ImGui çizim listesine çizer.
 #pragma once
 
+#include <functional>
 #include <future>
+#include <memory>
 #include <optional>
 #include <vector>
 
+#include "gl.hpp"
 #include "imgui.h"
 #include "../src/places.hpp"
 #include "../src/prayer.hpp"
@@ -17,15 +20,16 @@ public:
         const vakit::Place* place;  // adı görünen bir yere tıklandıysa
     };
 
-    MapView(const vakit::Places& places, const vakit::World& world, const vakit::Borders& borders);
+    using ReadBorders = std::function<std::unique_ptr<const vakit::Borders>()>;
+    // `read_borders`, ilk yakınlaşmada başka iş parçacığında çağrılır.
+    MapView(const vakit::Places& places, const vakit::World& world, ReadBorders read_borders);
 
-    struct Pixels {
-        std::vector<ImU32> world, ground, water;
-    };
-    // Dokuları belleğe boyar; uzun sürer, GL kullanmaz. Dünya dokusu `width` piksel (4320 veya 2160).
-    static Pixels paint(const vakit::World& world, int width);
-    // Boyananları GL'ye yükler. Bağlam kaybolursa ikisi de yeniden çağrılır.
-    void upload(Pixels pixels, void (*generate_mipmap)(unsigned target));
+    // Dünya dokusunu belleğe boyar; uzun sürer, GL kullanmaz. `width` 4320 veya 2160 piksel.
+    static std::vector<ImU32> paint(const vakit::World& world, int width);
+    // Boyananı GL'ye yükler. Bağlam kaybolursa ikisi de yeniden çağrılır.
+    void upload(const std::vector<ImU32>& world);
+    // Harita artık görünmüyor: yeniden üretilebilenleri bırakır. Bağlam geçerli olmalı.
+    void release();
 
     // Bütün dünyayı gösterir; geçiş yumuşaktır.
     void show_world();
@@ -55,7 +59,9 @@ public:
     ImVec2 screen(double latitude, double longitude) const;
     // Geçiş sürüyor; art arda çizmek gerekir.
     bool moving() const;
-    bool painting() const { return painting_.valid(); }  // arka planda boyanan renkler bekleniyor
+    // Arka planda hazırlananlar bekleniyor.
+    bool painting() const { return painting_.valid() || detail_loading_.valid(); }
+    double pixels_per_degree() const { return view_.scale * density_; }
     bool hovered() const { return hovered_; }
     double mouse_latitude() const;
     double mouse_longitude() const;
@@ -63,6 +69,20 @@ public:
 private:
     struct View {
         double latitude = 0, longitude = 0, scale = 0;  // scale: piksel / derece
+        bool operator==(const View& o) const { return latitude == o.latitude && longitude == o.longitude && scale == o.scale; }
+    };
+    // Haritanın ekrandaki yeri; yer değişmeden yalnız `view` kayıyorsa çizilmiş katman da kaydırılır.
+    struct Frame {
+        View view;
+        ImVec2 origin, size, middle, area;
+        double density = 0;
+        bool detailed = false;
+        bool same_place(const Frame& o) const;
+    };
+    // Yalnız yakında gereken, büyük veriler
+    struct Detail {
+        std::unique_ptr<const vakit::Borders> borders;
+        std::vector<ImU32> ground, water;  // ekran kartına yüklenince boşalır
     };
     struct Label {
         const vakit::Place* place;
@@ -71,6 +91,9 @@ private:
 
     void clamp(View& view) const;
     void draw_texture(ImDrawList* list, unsigned texture, double shift = 0) const;
+    void load_detail();
+    void paint_land(ImDrawList* list);
+    bool update_layer(const Frame& frame);
     void draw_ground(ImDrawList* list);
     std::vector<ImU32> paint_periods(double midnight, const vakit::Method& method);
     void cut_rows(vakit::Borders::Kind kind, std::vector<std::vector<float>>& rows) const;
@@ -79,7 +102,6 @@ private:
 
     const vakit::Places& places_;
     const vakit::World& world_;
-    const vakit::Borders& borders_;
     unsigned world_texture_ = 0, ground_ = 0, water_ = 0, night_ = 0, periods_ = 0;
     View view_, target_;
     ImVec2 origin_, size_, middle_, area_;  // pencere ve görünen alan, dp
@@ -89,7 +111,15 @@ private:
     std::vector<ImVec2> positions_;  // bütün yerlerin boylamı ve enlemi; görünmeyenler hızla elenir
     std::vector<Label> labels_;
     std::vector<std::vector<float>> coast_cuts_, lake_cuts_;  // satır başına kesişim boylamları
-    double night_latitude_ = 1e9, night_longitude_ = 1e9;
+    double night_latitude_ = 1e9;
+    ReadBorders read_borders_;
+    Detail detail_;
+    std::future<Detail> detail_loading_;
+    // Kara ve sınırlar on binlerce noktadır. Görünenden geniş bir katmana bir kez çizilir.
+    Canvas layer_;
+    std::unique_ptr<ImDrawList> layer_list_;
+    Frame layer_frame_, last_frame_;  // katmanın ve bir önceki karenin yeri
+    ImVec2 layer_low_, layer_size_;   // katmanın köşesi ve boyu, dp
     double periods_day_ = 0, painting_day_ = 0;  // vakit dokusunun ve boyanmakta olanın günü
     vakit::Method periods_method_, painting_method_, calendars_method_;
     bool periods_ready_ = false;

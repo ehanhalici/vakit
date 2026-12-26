@@ -154,7 +154,7 @@ struct Day {
     std::optional<PrayerTimes> diyanet, tomorrow, yesterday;
 } day;
 std::unique_ptr<PrayerCalendar> calendar;
-Method method;  // ikindi ve yüksek enlem için kullanıcının seçtiği
+Method method = kUsualMethod;  // ikindi ve yüksek enlem için kullanıcının seçtiği
 std::filesystem::path settings_folder;
 
 // Yolların üstünde, seçili yerin saatiyle her 3 saatte bir
@@ -165,6 +165,7 @@ struct Mark {
 
 // Seçilen ana bağlı sonuçlar
 struct Now {
+    double time = NAN;  // hesaplandığı an; seçili zamandan biraz geride olabilir
     SunPosition sun;
     MoonPosition moon;
     MoonPhase phase;
@@ -313,7 +314,7 @@ void choose_method(Method next) {
 // Son seçilen yer; kayıt yoksa ilk açılışın yeri.
 void restore_spot(const Places& places, const World& world) {
     auto saved = load_settings(settings_folder);
-    if (!saved) saved = Settings{"", spot.location.latitude, spot.location.longitude, {}};
+    if (!saved) saved = Settings{"", spot.location.latitude, spot.location.longitude, kUsualMethod};
     method = saved->method;
     const Place* place = nullptr;
     for (const Place& p : places.all()) {
@@ -374,11 +375,12 @@ int weekday_of(Date date) {
     return (int(std::floor(unix_time(date) / kDay)) % 7 + 7 + 3) % 7;  // 1.1.1970 perşembe
 }
 
+Atmosphere atmosphere() { return {standard_pressure(spot.location.elevation)}; }
+
 void calculate_now() {
-    const double time = selected_time;
-    Atmosphere atmosphere{standard_pressure(spot.location.elevation)};
-    now.sun = sun_position(time, spot.location, atmosphere);
-    now.moon = moon_position(time, spot.location, atmosphere);
+    const double time = now.time = selected_time;
+    now.sun = sun_position(time, spot.location, atmosphere());
+    now.moon = moon_position(time, spot.location, atmosphere());
     now.phase = moon_phase(time);
     now.subsolar = subsolar_point(time);
     now.sublunar = sublunar_point(time);
@@ -402,14 +404,15 @@ void calculate_now() {
     calculate_phases(time);
 }
 
-void update() {
+// Gök, Güneş haritada yarım piksel ilerleyince veya dakika değişince yeniden hesaplanır.
+void update(double pixels_per_degree) {
     if (live) selected_time = double(std::time(nullptr));
-    static double last_time = NAN;
     const Date date = local_time(selected_time).date;
     bool new_day = date.year != day.date.year || date.month != day.date.month || date.day != day.date.day;
     if (new_day) calculate_day(date);
-    if (new_day || selected_time != last_time) calculate_now();
-    last_time = selected_time;
+    const double age = selected_time - now.time, step = live ? 0.5 / pixels_per_degree * 240 : 0;  // derecesi 240 saniye
+    const bool same_minute = std::floor(selected_time / 60) == std::floor(now.time / 60);
+    if (new_day || !(age == 0 || (age > 0 && age < step && same_minute))) calculate_now();
 }
 
 void move_days(int days) {
@@ -502,7 +505,9 @@ struct Row {
     const char* name;
     std::string value;
 };
+bool tooltip_open = false;  // bu karede
 void tooltip(const char* title, const std::vector<Row>& rows) {
+    tooltip_open = true;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
     ImGui::BeginTooltip();
     ImGui::PushFont(layout.display.x < 600 ? fonts.small : fonts.body);
@@ -522,8 +527,9 @@ void tooltip(const char* title, const std::vector<Row>& rows) {
 }
 
 void sun_tooltip() {
-    tooltip("Güneş", {{"Yükseklik", format("%.2f°", now.sun.apparent_altitude)},
-                      {"Yön", format("%.2f°", now.sun.azimuth)},
+    const SunPosition sun = sun_position(selected_time, spot.location, atmosphere());
+    tooltip("Güneş", {{"Yükseklik", format("%.2f°", sun.apparent_altitude)},
+                      {"Yön", format("%.2f°", sun.azimuth)},
                       {"Doğuş", event_text(day.sun.sunrise)},
                       {"Tepe", clock_text(day.sun.transit)},
                       {"Batış", event_text(day.sun.sunset)},
@@ -531,14 +537,15 @@ void sun_tooltip() {
 }
 
 void moon_tooltip() {
+    const MoonPosition moon = moon_position(selected_time, spot.location, atmosphere());
     std::vector<Row> rows = {{"Aydınlık", format("%%%.1f", now.phase.illuminated * 100)},
                              {"Yaş", format("%.1f gün", (selected_time - now.last_new_moon) / kDay)},
-                             {"Yükseklik", format("%.2f°", now.moon.apparent_altitude)},
-                             {"Yön", format("%.2f°", now.moon.azimuth)},
+                             {"Yükseklik", format("%.2f°", moon.apparent_altitude)},
+                             {"Yön", format("%.2f°", moon.azimuth)},
                              {"Doğuş", event_text(day.moon.rises)},
                              {"Tepe", event_text(day.moon.transit)},
                              {"Batış", event_text(day.moon.sets)},
-                             {"Uzaklık", format("%.0f km", now.moon.distance_km)}};
+                             {"Uzaklık", format("%.0f km", moon.distance_km)}};
     const char* const names[] = {"Yeni ay", "İlk dördün", "Dolunay", "Son dördün"};
     int order[] = {0, 1, 2, 3};
     std::sort(order, order + 4, [](int a, int b) { return now.next[a] < now.next[b]; });
@@ -580,7 +587,7 @@ void draw_sky(ImDrawList* list, MapView& map) {
     auto side = [&](float y, bool above, float height) { return above ? y - height > ceiling : y + height > layout.panel; };
     const bool sun_above = now.subsolar.latitude >= now.sublunar.latitude;
     marks(&Mark::sun, sun, kSunColor, side(sun.y, sun_above, 24) ? -24.0f : 6.0f);
-    const bool moon_marks = side(moon.y, !sun_above, 24), covered = moon.x < 200 && moon.y + 110 > layout.panel,  // sol alttaki düğme
+    const bool moon_marks = side(moon.y, !sun_above, 24), covered = (moon.x < 270 || (!layout.wide() && moon.x > layout.display.x - 130)) && moon.y + 110 > layout.panel,  // alttaki düğmeler
                phase_above = side(moon.y, !sun_above, 60) || (covered && moon.y - 60 > ceiling);
     marks(&Mark::moon, moon, kMoonColor, moon_marks ? -24.0f : 6.0f);
     draw_pin(list, map, true);
@@ -903,7 +910,9 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
             text(list, fonts.small, ImVec2(x, y + 59 * tight), status_color, status, 0.5f);
         }
         if (hovered) {
-            std::vector<Row> rows = {{"Diyanet", clock_text(time)}};
+            const bool chosen = i == 3 ? method.asr != Asr::Evvel  // Diyanet takvimindeki saat değil
+                                       : (i == 0 || i == 5) && times.estimated && method.high_latitude != HighLatitude::Diyanet;
+            std::vector<Row> rows = {{chosen ? "Vakit" : "Diyanet", clock_text(time)}};
             if (solar[i]->status == EventStatus::Occurs) {
                 int seconds = int(std::lround(time - solar[i]->time));
                 rows.push_back({"Gökte", clock_text(solar[i]->time, true)});
@@ -1020,54 +1029,10 @@ void show_cards(ImDrawList* list, ImVec2 corner, float width) {
     }
 }
 
-void show_strip(MapView& map) {
-    const ImVec2 display = layout.display;
-    const float top = layout.panel;
-    begin_panel("vakitler", ImVec2(0, top), ImVec2(display.x, display.y - top));
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    list->AddRectFilled(ImVec2(0, top), display, kInk);
-    hairline(list, ImVec2(0, top), ImVec2(display.x, top));
-
-    if (layout.shape == Layout::Shape::Short) {
-        show_timeline(list, ImVec2(kMargin + 4, top + 40), display.x - 2 * kMargin - 8);
-        show_prayers(list, ImVec2(kMargin, top + 60), display.x - 2 * kMargin);
-    } else if (layout.wide()) {
-        show_place(list, map, ImVec2(14, top + 24), ImVec2(kPlaceWidth - 30, 108));
-        hairline(list, ImVec2(kPlaceWidth, top + 28), ImVec2(kPlaceWidth, display.y - 28));
-        const float left = kPlaceWidth + 28, width = display.x - left - 28;
-        show_timeline(list, ImVec2(left, top + 44), width);
-        show_prayers(list, ImVec2(left, top + 68), width);
-    } else {
-        const float width = display.x - 2 * kMargin;
-        show_place(list, map, ImVec2(kMargin - 6, top + 6), ImVec2(width + 12, kPlaceHeight - 14));
-        float next = top + kPlaceHeight;
-        if (mode == Mode::Sky) {
-            show_timeline(list, ImVec2(kMargin + 4, next + 34), width - 8);
-            next += kTimelineHeight;
-        }
-        show_prayers(list, ImVec2(kMargin, next), width);
-        next += layout.cell * 6 / layout.columns;
-        if (layout.cards > 0) show_cards(list, ImVec2(kMargin, next + 4), width);
-    }
-    ImGui::End();
-}
-
-// Haritanın köşesindeki küçük düğme: gündüz ve gece yerine vakitlerin rengi
-void show_periods_button() {
-    const ImVec2 size(text_width(fonts.small, "Vakitler") + 46, 34), low(kMargin, layout.panel - size.y - 10);
-    begin_panel("renkler", low, size);
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    bool hovered;
-    if (tap_area("vakit renkleri", low, size, hovered)) show_periods = !show_periods, forget_touch();
-    list->AddRectFilled(low, ImVec2(low.x + size.x, low.y + size.y), (kSurface & 0x00FFFFFF) | 245u << IM_COL32_A_SHIFT, 10);
-    list->AddRect(low, ImVec2(low.x + size.x, low.y + size.y), show_periods ? kAccent : kLine, 10);
-    const Period sample[] = {Period::Sabah, Period::Ogle, Period::Aksam};
-    for (int i = 0; i < 3; ++i) {
-        const float x = low.x + 12 + i * 6;
-        list->AddRectFilled(ImVec2(x, low.y + 10), ImVec2(x + 5, low.y + size.y - 10), MapView::period_color(sample[i]), 1);
-    }
-    text(list, fonts.small, ImVec2(low.x + 36, low.y + (size.y - fonts.small->FontSize) / 2), show_periods || hovered ? kAccent : kText, "Vakitler");
-    ImGui::End();
+// Haritanın üstünde duran düğmenin zemini
+void draw_button(ImDrawList* list, ImVec2 low, ImVec2 high, bool on) {
+    list->AddRectFilled(low, high, (kSurface & 0x00FFFFFF) | 245u << IM_COL32_A_SHIFT, 10);
+    list->AddRect(low, high, on ? kAccent : kLine, 10);
 }
 
 // Hesap ayarları: ikindinin başı ve yüksek enlemlerde imsak ile yatsının yöntemi.
@@ -1114,24 +1079,33 @@ void show_settings() {
     if (!(next == method)) choose_method(next);
 }
 
-void show_settings_button() {
-    const float size = 34, button = text_width(fonts.small, "Vakitler") + 46;  // "Vakitler" düğmesinin yanında
-    const ImVec2 low(kMargin + button + 8, layout.panel - size - 10), middle(low.x + size / 2, low.y + size / 2);
-    begin_panel("ayar", low, ImVec2(size, size));
-    ImDrawList* list = ImGui::GetWindowDrawList();
-    bool hovered;
-    if (tap_area("hesap ayarlari", low, ImVec2(size, size), hovered)) ImGui::OpenPopup("ayarlar"), forget_touch();
-    list->AddRectFilled(low, ImVec2(low.x + size, low.y + size), (kSurface & 0x00FFFFFF) | 245u << IM_COL32_A_SHIFT, 10);
-    list->AddRect(low, ImVec2(low.x + size, low.y + size), settings_open ? kAccent : kLine, 10);
-    const ImU32 color = settings_open || hovered ? kAccent : kText;
-    for (int i = 0; i < 3; ++i) {  // kaydırma çubukları
+// Ayar simgesi: üç kaydırma çubuğu
+void draw_sliders(ImDrawList* list, ImVec2 middle, ImU32 color) {
+    for (int i = 0; i < 3; ++i) {
         const float y = middle.y + (i - 1) * 7, knob = middle.x + (i == 1 ? 4 : -4);
         list->AddRectFilled(ImVec2(middle.x - 9, y - 0.75f), ImVec2(middle.x + 9, y + 0.75f), color);
         list->AddCircleFilled(ImVec2(knob, y), 2.8f, color, 12);
     }
-    // Geniş ekranda düğmenin üstünde, küçük ekranda ortada.
+}
+
+// Ayar düğmesi. `label` varsa çerçevesiz satırdır, yoksa haritanın üstünde duran çerçeveli simge.
+void settings_button(ImDrawList* list, ImVec2 low, ImVec2 size, const std::string& label = "") {
+    const ImVec2 high(low.x + size.x, low.y + size.y);
+    const float middle = (low.y + high.y) / 2;
+    bool hovered;
+    if (tap_area("hesap ayarlari", low, size, hovered)) ImGui::OpenPopup("ayarlar"), forget_touch();
+    const bool lit = settings_open || hovered;
+    if (label.empty()) {
+        draw_button(list, low, high, settings_open);
+        draw_sliders(list, ImVec2((low.x + high.x) / 2, middle), lit ? kAccent : kText);
+    } else {
+        if (hovered) list->AddRectFilled(low, high, kHover, 8);
+        draw_sliders(list, ImVec2(low.x + 19, middle), lit ? kAccent : kDim);
+        text(list, fonts.small, ImVec2(low.x + 37, middle - fonts.small->FontSize / 2), lit ? kAccent : kDim, label);
+    }
+    // Geniş ekranda panelin üstünde solda, küçük ekranda ortada.
     const bool wide = layout.wide();
-    ImGui::SetNextWindowPos(wide ? ImVec2(kMargin, low.y - 8) : ImVec2(layout.display.x / 2, layout.display.y / 2), 0, wide ? ImVec2(0, 1) : ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(wide ? ImVec2(kMargin, layout.panel - 8) : ImVec2(layout.display.x / 2, layout.display.y / 2), 0, wide ? ImVec2(0, 1) : ImVec2(0.5f, 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
     settings_open = ImGui::BeginPopup("ayarlar");
     if (settings_open) {
@@ -1140,6 +1114,80 @@ void show_settings_button() {
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar();
+}
+
+// Geniş ekranda yerin altındaki satır; seçili yöntemi de yazar.
+void show_method(ImDrawList* list, ImVec2 low) {
+    const char* const high[] = {"Diyanet", "Gece yarısı", "Yedide bir", "Açı tabanlı"};
+    const std::string label = std::string(high[int(method.high_latitude)]) + "  ·  " + (method.asr == Asr::Evvel ? "Erken ikindi" : "Hanefi ikindi");
+    settings_button(list, low, ImVec2(text_width(fonts.small, label) + 47, 28), label);
+}
+
+// Küçük ekranda haritanın sağ alt köşesi
+void show_settings_corner() {
+    const ImVec2 size(34, 34), low(layout.display.x - kMargin - size.x, layout.panel - size.y - 10);
+    begin_panel("ayar", low, size);
+    settings_button(ImGui::GetWindowDrawList(), low, size);
+    ImGui::End();
+}
+
+void show_strip(MapView& map) {
+    const ImVec2 display = layout.display;
+    const float top = layout.panel;
+    begin_panel("vakitler", ImVec2(0, top), ImVec2(display.x, display.y - top));
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    list->AddRectFilled(ImVec2(0, top), display, kInk);
+    hairline(list, ImVec2(0, top), ImVec2(display.x, top));
+
+    if (layout.shape == Layout::Shape::Short) {
+        show_timeline(list, ImVec2(kMargin + 4, top + 40), display.x - 2 * kMargin - 8);
+        show_prayers(list, ImVec2(kMargin, top + 60), display.x - 2 * kMargin);
+    } else if (layout.wide()) {
+        show_place(list, map, ImVec2(14, top + 12), ImVec2(kPlaceWidth - 30, 86));
+        show_method(list, ImVec2(14, top + 104));
+        hairline(list, ImVec2(kPlaceWidth, top + 28), ImVec2(kPlaceWidth, display.y - 28));
+        const float left = kPlaceWidth + 28, width = display.x - left - 28;
+        show_timeline(list, ImVec2(left, top + 44), width);
+        show_prayers(list, ImVec2(left, top + 68), width);
+    } else {
+        const float width = display.x - 2 * kMargin;
+        show_place(list, map, ImVec2(kMargin - 6, top + 6), ImVec2(width + 12, kPlaceHeight - 14));
+        float next = top + kPlaceHeight;
+        if (mode == Mode::Sky) {
+            show_timeline(list, ImVec2(kMargin + 4, next + 34), width - 8);
+            next += kTimelineHeight;
+        }
+        show_prayers(list, ImVec2(kMargin, next), width);
+        next += layout.cell * 6 / layout.columns;
+        if (layout.cards > 0) show_cards(list, ImVec2(kMargin, next + 4), width);
+    }
+    ImGui::End();
+}
+
+// Ufuktan doğan güneş
+void draw_sunrise(ImDrawList* list, ImVec2 center) {
+    const float horizon = center.y + 4, pi = 3.14159265f;
+    const ImU32 disc = MapView::period_color(Period::Ogle), ray = MapView::period_color(Period::Ikindi), line = IM_COL32(74, 112, 214, 255);
+    list->PathArcTo(ImVec2(center.x, horizon), 5, pi, 2 * pi, 20);
+    list->PathFillConvex(disc);
+    for (float angle : {1.25f * pi, 1.5f * pi, 1.75f * pi}) {
+        const ImVec2 way(std::cos(angle), std::sin(angle));
+        list->AddLine(ImVec2(center.x + 7.2f * way.x, horizon + 7.2f * way.y), ImVec2(center.x + 10.2f * way.x, horizon + 10.2f * way.y), ray, 1.7f);
+    }
+    list->AddLine(ImVec2(center.x - 10, horizon + 2), ImVec2(center.x + 10, horizon + 2), line, 1.8f);
+}
+
+// Haritanın köşesindeki küçük düğme: gündüz ve gece yerine vakitlerin rengi
+void show_periods_button() {
+    const char* const label = "Vakitler görünümü";
+    const ImVec2 size(text_width(fonts.small, label) + 52, 34), low(kMargin, layout.panel - size.y - 10);
+    begin_panel("renkler", low, size);
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    bool hovered;
+    if (tap_area("vakit renkleri", low, size, hovered)) show_periods = !show_periods, forget_touch();
+    draw_button(list, low, ImVec2(low.x + size.x, low.y + size.y), show_periods);
+    draw_sunrise(list, ImVec2(low.x + 21, low.y + size.y / 2));
+    text(list, fonts.small, ImVec2(low.x + 40, low.y + (size.y - fonts.small->FontSize) / 2), show_periods || hovered ? kAccent : kText, label);
     ImGui::End();
 }
 
@@ -1240,7 +1288,7 @@ void render(const Places& places, const World& world, MapView& map) {
     if (click && mode == Mode::Select) {
         choose_spot(describe(places, world, click->latitude, click->longitude, click->place));
     }
-    update();
+    update(map.pixels_per_degree());
     map.draw_land(list);
     if (mode == Mode::Sky) {
         draw_sky(list, map);
@@ -1258,14 +1306,15 @@ void render(const Places& places, const World& world, MapView& map) {
     }
     ImGui::End();
     const Mode shown = mode;  // düğme kipi değiştirirse yerleşim bir sonraki karede değişir
-    if (shown == Mode::Sky) show_header(), show_periods_button(), show_settings_button();
-    close_popup = false;
+    if (shown == Mode::Sky) show_header(), show_periods_button();
+    if (shown == Mode::Sky && !layout.wide()) show_settings_corner();
     if (!layout.typing) show_strip(map);
     if (!layout.typing && layout.shape == Layout::Shape::Short) show_place_corner(map);
     if (shown == Mode::Select) {
         show_search(places, world, map);
         if (!layout.typing && !layout.wide() && found.empty()) show_zoom(map);  // sonuç listesini örtmesin
     }
+    close_popup = false;
 }
 
 void load_fonts(const std::string& path, float density) {
@@ -1306,21 +1355,17 @@ void set_style() {
 }  // namespace
 
 struct App::Data {
-    // Yerler ile sınırlar, dünya okunup boyanırken arka planda okunur.
+    // Yerler, dünya okunup boyanırken arka planda okunur.
     explicit Data(const Host& host)
         : places_(std::async(std::launch::async, [&] { return std::make_unique<Places>(host.read_file("data/places.tsv")); })),
-          borders_(std::async(std::launch::async, [&] { return std::make_unique<Borders>(host.read_file("data/borders.bin")); })),
           world(host.read_file("data/map.bin"), host.read_file("data/elevation.bin")),
           pixels(MapView::paint(world, host.map_width)),
           places(places_.get()),
-          borders(borders_.get()),
-          map(*places, world, *borders) {}
+          map(*places, world, [read = host.read_file] { return std::make_unique<const Borders>(read("data/borders.bin")); }) {}
     std::future<std::unique_ptr<Places>> places_;
-    std::future<std::unique_ptr<Borders>> borders_;
     const World world;
-    MapView::Pixels pixels;  // ekran kartına yüklenince boşalır
+    std::vector<ImU32> pixels;  // ekran kartına yüklenince boşalır
     const std::unique_ptr<const Places> places;
-    const std::unique_ptr<const Borders> borders;
     MapView map;
 };
 
@@ -1346,7 +1391,17 @@ void App::load() {
     }
 }
 
-void App::create_graphics() { data_->map.upload(std::move(data_->pixels), host_.generate_mipmap), ready_ = true; }
+void App::create_graphics() {
+    load_gl(host_.gl);
+    pack_font_texture();
+    data_->map.upload(data_->pixels);
+    std::vector<ImU32>().swap(data_->pixels);
+    ready_ = true;
+}
+
+void App::hide() {
+    if (ready_) data_->map.release();
+}
 
 void App::frame() {
     // Kenar yumuşatması bir dp değil, ekranın bir pikseli olsun.
@@ -1357,6 +1412,7 @@ void App::frame() {
         return;
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) back();
+    tooltip_open = false;
     render(*data_->places, data_->world, data_->map);
 }
 
@@ -1388,6 +1444,7 @@ double App::wait() {
     // Boştayken yalnız saniye değişince çizilir.
     if (busy_ <= 0 && !data_->map.moving() && !data_->map.painting()) {
         if (ImGui::GetIO().WantTextInput) return 0.25;  // yazı imleci yanıp söner
+        if (!live) return 60;  // seçilen an durur, hiçbir şey değişmez
         const double time = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
         return std::floor(time) + 1.005 - time;
     }
@@ -1395,4 +1452,5 @@ double App::wait() {
     return 0;
 }
 
-void App::woke(bool event) { busy_ = event ? 5 : 2; }
+// Süre dolduysa tek kare yeter; açık bilgi kutusunun boyu ise bir kare geriden gelir.
+void App::woke(bool event) { busy_ = event ? 5 : tooltip_open; }

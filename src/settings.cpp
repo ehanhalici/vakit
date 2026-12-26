@@ -80,7 +80,7 @@ std::optional<Settings> load_settings(const fs::path& directory) {
     std::ifstream file(directory / kFile);
     std::string place;
     std::optional<double> latitude, longitude;
-    Method method;
+    Method method = kUsualMethod;
     for (std::string line; std::getline(file, line);) {
         std::size_t equals = line.find('=');
         if (line[0] == '#' || equals == std::string::npos) continue;

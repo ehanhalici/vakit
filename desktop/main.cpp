@@ -45,11 +45,17 @@ void run(GLFWwindow* window) {
     host.read_file = read_file;
     host.font = system_font();
     host.settings = vakit::config_directory();
-    host.generate_mipmap = reinterpret_cast<void (*)(unsigned)>(glfwGetProcAddress("glGenerateMipmap"));
+    host.gl = glfwGetProcAddress;
     App app(host);
     app.load();
     app.create_graphics();
     while (!glfwWindowShouldClose(window)) {
+        // Simge durumunda veya başka çalışma alanındaysa çizilmez; yalnız geri geldi mi diye bakılır.
+        if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) || !glfwGetWindowAttrib(window, GLFW_VISIBLE)) {
+            glfwWaitEventsTimeout(1);
+            app.woke(true);
+            continue;
+        }
         if (const double wait = app.wait(); wait > 0) {
             const double before = glfwGetTime();
             glfwWaitEventsTimeout(wait);

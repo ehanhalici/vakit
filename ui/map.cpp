@@ -23,6 +23,7 @@ constexpr float kPeriodsVeil = 0.62f;  // altındaki kara ve deniz seçilsin
 // Ölçekler piksel / derecedir.
 constexpr double kMaximumScale = 800;  // sınır çizgileri daha ayrıntılı değil
 constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
+constexpr double kDetailLoadScale = 20;  // yakın harita burada yüklenir ki eşikte hazır olsun
 constexpr float kSnapPixels = 12, kDragPixels = 4;  // dp
 constexpr float kTouchSnapPixels = 20, kTouchDragPixels = 9;  // parmak titrer
 constexpr double kDetailPixels = 0.5;  // çizgilerde bundan küçük girinti çıkıntı atlanır
@@ -138,66 +139,58 @@ std::vector<ImU32> paint(int width, Function color) {
     return pixels;
 }
 
-unsigned make_texture(bool mipmaps) {
-    GLuint texture;
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mipmaps ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, 0x812F);  // GL_CLAMP_TO_EDGE
-    return texture;
-}
-
 double wrap(double longitude) { return std::remainder(longitude, 360.0); }
 
 }  // namespace
 
-MapView::MapView(const Places& places, const World& world, const Borders& borders)
-    : places_(places), world_(world), borders_(borders) {
+MapView::MapView(const Places& places, const World& world, ReadBorders read_borders)
+    : places_(places), world_(world), read_borders_(std::move(read_borders)) {
     positions_.reserve(places.all().size());
     for (const Place& place : places.all()) positions_.emplace_back(float(place.location.longitude), float(place.location.latitude));
 }
 
-MapView::Pixels MapView::paint(const World& world, int width) {
-    Pixels out;
-    auto ground = [&](std::size_t, float latitude, float longitude) { return ground_color(world, latitude, longitude); };
-    auto water = [&](std::size_t, float latitude, float longitude) {
-        return water_color(float(world.elevation(latitude, longitude)));
-    };
-    // Yakında kıyı çizgiden kesilir; kara ve su ayrı durur.
-    out.ground = ::paint(kDetailWidth, ground);
-    out.water = ::paint(kDetailWidth, water);
+std::vector<ImU32> MapView::paint(const World& world, int width) {
     const std::vector<bool> land = fill(world, false, width), lake = fill(world, true, width);
-    if (width == kDetailWidth) {  // telefonda: ikisinden kesilir, yeniden boyanmaz
-        const Color shallow = water_color(0);
-        const ImU32 lake_color = IM_COL32(int(shallow.r), int(shallow.g), int(shallow.b), 255);
-        out.world.resize(land.size());
-        for (std::size_t i = 0; i < land.size(); ++i) {
-            out.world[i] = lake[i] ? lake_color : land[i] ? out.ground[i] : out.water[i];
-        }
-        return out;
-    }
-    out.world = ::paint(width, [&](std::size_t i, float latitude, float longitude) {
-        return lake[i] ? water_color(0) : land[i] ? ground(i, latitude, longitude) : water(i, latitude, longitude);
+    return ::paint(width, [&](std::size_t i, float latitude, float longitude) {
+        return lake[i] ? water_color(0) : land[i] ? ground_color(world, latitude, longitude)
+                                                  : water_color(float(world.elevation(latitude, longitude)));
     });
-    return out;
 }
 
-void MapView::upload(Pixels pixels, void (*generate_mipmap)(unsigned target)) {
-    auto upload = [&](std::vector<ImU32>& image) {
-        const int height = int(std::lround(std::sqrt(image.size() / 2.0)));
-        unsigned texture = make_texture(generate_mipmap);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2 * height, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, image.data());
-        if (generate_mipmap) generate_mipmap(GL_TEXTURE_2D);
-        std::vector<ImU32>().swap(image);
-        return texture;
-    };
-    world_texture_ = upload(pixels.world);
-    ground_ = upload(pixels.ground);
-    water_ = upload(pixels.water);
+void MapView::upload(const std::vector<ImU32>& world) {
+    world_texture_ = upload_texture(world);
+    ground_ = water_ = 0, detail_ = {};  // gerekince yeniden yüklenir
+    layer_.forget(), layer_frame_ = {};
     night_ = make_texture(false), periods_ = make_texture(false);
     night_latitude_ = 1e9, periods_ready_ = false;  // yeniden boyansınlar
+}
+
+void MapView::release() {
+    layer_.release(), layer_frame_ = {};
+    if (std::max(view_.scale, target_.scale) >= kDetailLoadScale) return;  // dönünce hemen gerekecek
+    delete_texture(ground_), delete_texture(water_);
+    detail_ = {};
+}
+
+// Yakınlaşılınca sınırları okur, dokuları boyar; bitene dek uzaktan görünüş büyütülür.
+void MapView::load_detail() {
+    if (detail_loading_.valid()) {
+        if (detail_loading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        detail_ = detail_loading_.get();
+        ground_ = upload_texture(detail_.ground), water_ = upload_texture(detail_.water);
+        std::vector<ImU32>().swap(detail_.ground), std::vector<ImU32>().swap(detail_.water);
+    } else if (!detail_.borders && std::max(view_.scale, target_.scale) >= kDetailLoadScale) {
+        detail_loading_ = std::async(std::launch::async, [this] {
+            // Yakında kıyı çizgiden kesilir; kara ve su ayrı durur.
+            Detail out;
+            out.borders = read_borders_();
+            out.ground = ::paint(kDetailWidth, [&](std::size_t, float latitude, float longitude) { return ground_color(world_, latitude, longitude); });
+            out.water = ::paint(kDetailWidth, [&](std::size_t, float latitude, float longitude) {
+                return water_color(float(world_.elevation(latitude, longitude)));
+            });
+            return out;
+        });
+    }
 }
 
 void MapView::show_world() { whole_world_ = true; }
@@ -350,7 +343,7 @@ void MapView::cut_rows(Borders::Kind kind, std::vector<std::vector<float>>& rows
     rows.resize(height);  // bellek kareler arasında yeniden kullanılır
     for (auto& row : rows) row.clear();
     std::vector<char> inside(height, 0);
-    for (const Borders::Line& line : borders_.lines(kind)) {
+    for (const Borders::Line& line : detail_.borders->lines(kind)) {
         if (line.low.latitude > north || line.high.latitude < north - height / pixels) continue;
         if (!whole && line.low.longitude > east) continue;
         const bool left = !whole && line.high.longitude < west;
@@ -423,11 +416,64 @@ void MapView::draw_ground(ImDrawList* list) {
     list->PopTextureID();
 }
 
+bool MapView::Frame::same_place(const Frame& o) const {
+    auto same = [](ImVec2 a, ImVec2 b) { return a.x == b.x && a.y == b.y; };
+    return view.scale == o.view.scale && same(origin, o.origin) && same(size, o.size) && same(middle, o.middle) &&
+           same(area, o.area) && density == o.density && detailed == o.detailed;
+}
+
+// Katmanı bu kareye hazırlar; saklamaya değmiyorsa (yakınlaşılıyorsa) veya olmuyorsa false.
+bool MapView::update_layer(const Frame& frame) {
+    const bool usable = layer_.texture() && layer_frame_.same_place(frame);
+    if (usable && layer_frame_.view == frame.view) return true;
+    const float bottom = middle_.y + area_.y / 2;  // altını panel örter
+    if (usable && !(last_frame_.view == frame.view)) {  // kayıyor: katman görünen yeri örttükçe yeter
+        const float x = layer_low_.x + float((layer_frame_.view.longitude - view_.longitude) * view_.scale);
+        const float y = layer_low_.y + float((view_.latitude - layer_frame_.view.latitude) * view_.scale);
+        if (x <= origin_.x && y <= origin_.y && x + layer_size_.x >= origin_.x + size_.x && y + layer_size_.y >= bottom) return true;
+    }
+    if (!last_frame_.same_place(frame)) return false;
+    const float density = float(density_);
+    const int width = int(std::ceil(size_.x * density)), height = int(std::ceil((bottom - origin_.y) * density));
+    const int side = std::min(width / 2, 512), above = std::min(height / 4, 256);
+    // Bütün çizim işlevleri görünen yeri bu ikisinden bilir; katman çizilirken geniş tutulur.
+    const ImVec2 origin = origin_, size = size_;
+    origin_ = layer_low_ = ImVec2(origin.x - side / density, origin.y - above / density);
+    size_ = layer_size_ = ImVec2((width + 2 * side) / density, (height + 2 * above) / density);
+    if (!layer_list_) layer_list_ = std::make_unique<ImDrawList>(ImGui::GetDrawListSharedData());
+    ImDrawList* list = layer_list_.get();
+    list->_ResetForNewFrame();
+    list->PushTextureID(ImGui::GetIO().Fonts->TexID);
+    list->PushClipRect(origin_, ImVec2(origin_.x + size_.x, origin_.y + size_.y));
+    paint_land(list);
+    list->PopClipRect();
+    list->PopTextureID();
+    origin_ = origin, size_ = size;
+    const bool done = layer_.render(list, layer_low_, width + 2 * side, height + 2 * above, density);
+    layer_frame_ = done ? frame : Frame{};
+    layer_list_->_ClearFreeMemory();
+    return done;
+}
+
 void MapView::draw_land(ImDrawList* list) {
+    load_detail();
+    const Frame frame = {view_, origin_, size_, middle_, area_, density_, detail_.borders != nullptr};
+    if (update_layer(frame)) {
+        const ImVec2 low(layer_low_.x + float((layer_frame_.view.longitude - view_.longitude) * view_.scale),
+                         layer_low_.y + float((view_.latitude - layer_frame_.view.latitude) * view_.scale));
+        // Çizim yüzeyinde satırlar alttan yukarı durur.
+        list->AddImage(ImTextureID(layer_.texture()), low, ImVec2(low.x + layer_size_.x, low.y + layer_size_.y), ImVec2(0, 1), ImVec2(1, 0));
+    } else {
+        paint_land(list);
+    }
+    last_frame_ = frame;
+}
+
+void MapView::paint_land(ImDrawList* list) {
     // Görünen aralık; on binlerce çizginin her biri için yeniden hesaplanmaz.
     west_ = view_.longitude - (middle_.x - origin_.x) / view_.scale, east_ = west_ + size_.x / view_.scale;
     north_ = view_.latitude + (middle_.y - origin_.y) / view_.scale, south_ = north_ - size_.y / view_.scale;
-    const bool close = view_.scale > kProvinceScale;
+    const bool close = view_.scale > kProvinceScale && detail_.borders;
     draw_texture(list, close ? water_ : world_texture_);
     if (!close) {
         for (const World::Ring& ring : world_.rings()) {
@@ -450,17 +496,18 @@ void MapView::draw_land(ImDrawList* list) {
                   {Borders::Kind::Country, IM_COL32(12, 16, 24, 230), 3}};
     for (const auto& layer : layers) {
         if (!(layer.color >> IM_COL32_A_SHIFT)) continue;
-        for (const Borders::Line& line : borders_.lines(layer.kind)) draw_line(list, line, layer.color, layer.width);
+        for (const Borders::Line& line : detail_.borders->lines(layer.kind)) draw_line(list, line, layer.color, layer.width);
     }
 }
 
 void MapView::draw_night(ImDrawList* list, const Location& sun) {
-    if (std::fabs(sun.latitude - night_latitude_) + std::fabs(wrap(sun.longitude - night_longitude_)) > 0.02) {
-        night_latitude_ = sun.latitude, night_longitude_ = sun.longitude;
+    // Doku Güneş'in boylamına göredir; yer döndükçe kaydırılır, ancak mevsimle yeniden boyanır.
+    if (std::fabs(sun.latitude - night_latitude_) > 0.02) {
+        night_latitude_ = sun.latitude;
         std::vector<ImU32> pixels(kNightWidth * kNightHeight);
         std::vector<float> hour(kNightWidth);
         for (int x = 0; x < kNightWidth; ++x) {
-            hour[x] = float(std::cos(((x + 0.5) * 360 / kNightWidth - 180 - sun.longitude) * kDegree));
+            hour[x] = float(std::cos(((x + 0.5) * 360 / kNightWidth - 180) * kDegree));
         }
         const float day = float(std::sin(kStandardHorizon * kDegree)), dark = float(std::sin(-18 * kDegree));
         for (int y = 0; y < kNightHeight; ++y) {
@@ -477,7 +524,7 @@ void MapView::draw_night(ImDrawList* list, const Location& sun) {
         glBindTexture(GL_TEXTURE_2D, night_);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kNightWidth, kNightHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
     }
-    draw_texture(list, night_);
+    draw_texture(list, night_, -sun.longitude / 360);
 
     // Güneşin doğduğu ve battığı çizgi: tepe noktasından 90°50' uzaktaki çember.
     std::vector<Location> circle;

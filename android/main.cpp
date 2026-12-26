@@ -118,7 +118,7 @@ public:
         host.settings = android->activity->internalDataPath;
         host.density = density_;
         host.map_width = 2160;  // telefonun ekranına yeter; boyaması ve belleği dörtte bir
-        host.generate_mipmap = [](unsigned target) { glGenerateMipmap(target); };
+        host.gl = eglGetProcAddress;
         app_ = std::make_unique<App>(host);
         load();
 
@@ -180,6 +180,7 @@ private:
                 last_frame_ = 0;
                 break;
             case APP_CMD_TERM_WINDOW:
+                if (screen_.visible()) app_->hide();
                 screen_.detach();
                 break;
             case APP_CMD_SOFTWARE_KB_VIS_CHANGED:

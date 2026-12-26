@@ -38,10 +38,13 @@ std::filesystem::path read_environment(const char* name);
 std::filesystem::path config_directory(Platform platform = current_platform(),
                                        const Environment& environment = read_environment);
 
+// Kullanıcı seçmediyse, dosyada yazmıyorsa veya tanınmıyorsa: Hanefi ikindisi, yüksek enlemde Diyanet.
+constexpr Method kUsualMethod = {Asr::Sani, HighLatitude::Diyanet};
+
 struct Settings {
     std::string place;  // yerin adı; koordinatı aynı olan yerleri ayırmaya yarar, boş olabilir
     double latitude, longitude;
-    Method method = {};  // tanınmayan veya yazılmamış seçenek Diyanet'inkidir
+    Method method = kUsualMethod;
 };
 
 // Dosya: <directory>/vakit.conf. Dosya yoksa veya bozuksa boş döner.

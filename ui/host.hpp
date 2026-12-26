@@ -6,6 +6,8 @@
 #include <functional>
 #include <string>
 
+using GlFunction = void (*)();
+
 struct Host {
     // "data/..." dosyasının içeriği; okunamazsa hata fırlatır. Başka iş parçacığından çağrılabilir.
     std::function<std::string(const char* name)> read_file;
@@ -13,5 +15,5 @@ struct Host {
     std::filesystem::path settings;  // ayar klasörü
     float density = 1;               // bir arayüz birimindeki (dp) piksel
     int map_width = 4320;            // dünya dokusunun genişliği: 4320 veya 2160
-    void (*generate_mipmap)(unsigned target) = nullptr;  // yoksa küçültmede doku titrer
+    GlFunction (*gl)(const char* name) = nullptr;  // OpenGL işlevinin adresi; bulunamayan olmadan da çalışılır
 };
