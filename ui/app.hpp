@@ -21,7 +21,7 @@ public:
     void lose_graphics() { ready_ = false; }  // GL bağlamı gitti; load() ve create_graphics() yeniden gerekir
     void frame();            // create_graphics() çağrılana dek bekleme ekranı
 
-    // Açık takvimi veya yer seçimini kapatır; kapatacak bir şey yoksa false.
+    // Açık takvimi, ayarları veya yer seçimini kapatır; kapatacak bir şey yoksa false.
     bool back();
 
     // İki parmak: `x`, `y` parmakların ortası, `dx`, `dy` onun kayması (dp); `ratio` aralarının açılma oranı.

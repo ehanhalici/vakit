@@ -14,6 +14,16 @@ namespace fs = std::filesystem;
 
 constexpr char kFolder[] = "vakit", kFile[] = "vakit.conf";
 
+// Asr ve HighLatitude sırasıyla
+constexpr const char* kAsr[] = {"erken", "sonraki"};
+constexpr const char* kHighLatitude[] = {"diyanet", "gece-yarisi", "yedide-bir", "aci"};
+
+// `value` listedeyse karşılığı olan seçenek, değilse `choice` olduğu gibi kalır.
+template <class Choice, std::size_t N>
+void parse_choice(const std::string& value, const char* const (&names)[N], Choice& choice) {
+    for (std::size_t i = 0; i < N; ++i) if (value == names[i]) choice = Choice(i);
+}
+
 std::string trim(const std::string& text) {
     const char* const blank = " \t\r";
     std::size_t first = text.find_first_not_of(blank);
@@ -70,6 +80,7 @@ std::optional<Settings> load_settings(const fs::path& directory) {
     std::ifstream file(directory / kFile);
     std::string place;
     std::optional<double> latitude, longitude;
+    Method method;
     for (std::string line; std::getline(file, line);) {
         std::size_t equals = line.find('=');
         if (line[0] == '#' || equals == std::string::npos) continue;
@@ -77,10 +88,12 @@ std::optional<Settings> load_settings(const fs::path& directory) {
         if (name == "yer") place = value;
         else if (name == "enlem") latitude = parse_number(value);
         else if (name == "boylam") longitude = parse_number(value);
+        else if (name == "ikindi") parse_choice(value, kAsr, method.asr);
+        else if (name == "yuksek-enlem") parse_choice(value, kHighLatitude, method.high_latitude);
     }
     if (!latitude || !longitude || !(*latitude >= -90 && *latitude <= 90) ||
         !(*longitude >= -180 && *longitude <= 180)) return {};
-    return Settings{place, *latitude, *longitude};
+    return Settings{place, *latitude, *longitude, method};
 }
 
 bool save_settings(const fs::path& directory, const Settings& settings) {
@@ -92,10 +105,12 @@ bool save_settings(const fs::path& directory, const Settings& settings) {
     {
         std::ofstream file(draft);
         file.imbue(std::locale::classic());
-        file << "# Vakit: son seçilen yer\n"
+        file << "# Vakit: son seçilen yer ve hesap yöntemi\n"
              << "yer = " << settings.place << '\n'
              << std::fixed << std::setprecision(6) << "enlem = " << settings.latitude << '\n'
-             << "boylam = " << settings.longitude << '\n';
+             << "boylam = " << settings.longitude << '\n'
+             << "ikindi = " << kAsr[int(settings.method.asr)] << '\n'
+             << "yuksek-enlem = " << kHighLatitude[int(settings.method.high_latitude)] << '\n';
         if (!file.flush()) return false;
     }
     fs::rename(draft, target, error);

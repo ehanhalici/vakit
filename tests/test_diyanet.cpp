@@ -187,6 +187,31 @@ void print(const std::string& name, const Tally& tally) {
                 tally.worst);
 }
 
+// Bayram namazı saati, güneş doğduktan sonraki kerahatin bittiği andır.
+Tally compare_eids(const std::vector<Row>& places, bool verbose) {
+    Tally tally;
+    std::map<std::string, const Row*> by_id;
+    for (const Row& place : places) by_id[place.at("id")] = &place;
+    for (const Row& row : read_csv("tests/data/diyanet_bayram.csv")) {
+        const Row& place = *by_id.at(row.at("place"));
+        const std::string &date = row.at("date"), &clock = row.at("bayram");
+        const Date day{std::stoi(date.substr(0, 4)), std::stoi(date.substr(5, 2)), std::stoi(date.substr(8, 2))};
+        const double offset = number(row, "utc_offset") * 60;
+        PrayerCalendar calendar({number(place, "latitude"), number(place, "longitude")}, place.at("code"));
+        const PrayerTimes times = *calendar.times(day, offset);
+        auto minute = [&](double time) { return minutes(time + offset - unix_time(day)); };
+        const int published = std::stoi(clock.substr(0, 2)) * 60 + std::stoi(clock.substr(3, 2));
+        if (published < minute(times.gunes)) {  // Brisbane 2024: sayfa bayramı güneş doğmadan önce yazıyor
+            std::printf("  bayram %s %s %s: güneşten önce, karşılaştırılmadı\n", place.at("name").c_str(), date.c_str(), clock.c_str());
+            continue;
+        }
+        const int error = minute(times.israk) - published;
+        if (verbose || std::abs(error) > 1) std::printf("  bayram %s %s %s: %+d dk\n", place.at("name").c_str(), date.c_str(), clock.c_str(), error);
+        tally.add(error);
+    }
+    return tally;
+}
+
 }  // namespace
 
 int main(int argc, char**) {
@@ -241,6 +266,9 @@ int main(int argc, char**) {
     print("2023 öncesi yatsı, eski 17° kuralı", old_yatsi);
     std::printf("  Diyanet'in 00:00 yazdığı (vakit yok) %d değer karşılaştırılmadı\n", unpublished);
 
+    const Tally eids = compare_eids(places, verbose);
+    print("bayram namazı (kerahatin bitişi)", eids);
+
     // Eşikler ölçülen düzeyin hemen altındadır; amaç gerilemeyi yakalamak.
     const Tally &low = summary["44,4° altı, GeoNames koordinatı"],
                 &low_fitted = summary["44,4° altı, uydurulmuş koordinat"],
@@ -253,6 +281,9 @@ int main(int argc, char**) {
     check(north_fitted.within_percent() > 99.9, "takdir, uydurulmuş ±1 dk %.2f%%",
           north_fitted.within_percent());
     check(old_yatsi.within_one == old_yatsi.total, "2023 öncesi 17° yatsı %+d dk", old_yatsi.worst);
+    check(eids.total >= 60 && eids.within_one >= eids.total - 1 && eids.exact_percent() > 90,
+          "bayram namazı: %ld saatin %ld'i ±1 dk", eids.total, eids.within_one);
+    check(std::abs(eids.worst) <= 5, "bayram namazı %+d dk", eids.worst);
     check(wrong_zone_days < 100, "saat dilimi uyuşmayan gün: %d", wrong_zone_days);
     return report("test_diyanet");
 }

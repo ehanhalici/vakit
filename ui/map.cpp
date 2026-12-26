@@ -1,6 +1,7 @@
 #include "map.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <thread>
 
@@ -17,6 +18,8 @@ namespace {
 constexpr double kDegree = 0.017453292519943295;  // radyan
 constexpr int kDetailWidth = 2160;  // yakındaki kara ve su dokuları; rakım verisi bu kadar ayrıntılı
 constexpr int kNightWidth = 1024, kNightHeight = 512;
+constexpr int kPeriodsWidth = 1440, kPeriodsHeight = 720;  // bir piksel bir dakika, çeyrek derece
+constexpr float kPeriodsVeil = 0.62f;  // altındaki kara ve deniz seçilsin
 // Ölçekler piksel / derecedir.
 constexpr double kMaximumScale = 800;  // sınır çizgileri daha ayrıntılı değil
 constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
@@ -106,6 +109,15 @@ Color water_color(float elevation) {
     return mix({34, 49, 64}, {17, 26, 38}, std::sqrt(std::clamp(-elevation / 6000, 0.0f, 1.0f)));
 }
 
+// İşi çekirdeklere dağıtır: her iş parçacığı body(ilk satır, adım) ile kendi satırlarını yapar.
+template <class Body>
+void in_parallel(Body body) {
+    const int count = std::clamp(int(std::thread::hardware_concurrency()), 1, 16);
+    std::vector<std::thread> threads;
+    for (int i = 0; i < count; ++i) threads.emplace_back(body, i, count);
+    for (std::thread& thread : threads) thread.join();
+}
+
 // Bütün dünyayı `width` x `width / 2` piksele boyar; color(piksel, enlem, boylam).
 template <class Function>
 std::vector<ImU32> paint(int width, Function color) {
@@ -122,10 +134,7 @@ std::vector<ImU32> paint(int width, Function color) {
             }
         }
     };
-    int count = std::clamp(int(std::thread::hardware_concurrency()), 1, 16);
-    std::vector<std::thread> threads;
-    for (int i = 0; i < count; ++i) threads.emplace_back(rows, i, count);
-    for (std::thread& thread : threads) thread.join();
+    in_parallel(rows);
     return pixels;
 }
 
@@ -187,8 +196,8 @@ void MapView::upload(Pixels pixels, void (*generate_mipmap)(unsigned target)) {
     world_texture_ = upload(pixels.world);
     ground_ = upload(pixels.ground);
     water_ = upload(pixels.water);
-    night_ = make_texture(false);
-    night_latitude_ = 1e9;  // gece yeniden boyansın
+    night_ = make_texture(false), periods_ = make_texture(false);
+    night_latitude_ = 1e9, periods_ready_ = false;  // yeniden boyansınlar
 }
 
 void MapView::show_world() { whole_world_ = true; }
@@ -299,9 +308,10 @@ std::optional<MapView::Click> MapView::update(ImVec2 center_min, ImVec2 center_m
     return click;
 }
 
-void MapView::draw_texture(ImDrawList* list, unsigned texture) const {
+// `shift`: dokunun sola kayması, tur
+void MapView::draw_texture(ImDrawList* list, unsigned texture, double shift) const {
     // Doku yatayda yinelenir, düşeyde kutup satırı uzar; bütün pencere kaplanır.
-    auto u = [&](float x) { return float((view_.longitude + (x - middle_.x) / view_.scale + 180) / 360); };
+    auto u = [&](float x) { return float((view_.longitude + (x - middle_.x) / view_.scale + 180) / 360 + shift); };
     auto v = [&](float y) { return float((90 - view_.latitude + (y - middle_.y) / view_.scale) / 180); };
     ImVec2 end(origin_.x + size_.x, origin_.y + size_.y);
     list->AddImage(ImTextureID(texture), origin_, end, ImVec2(u(origin_.x), v(origin_.y)), ImVec2(u(end.x), v(end.y)));
@@ -483,6 +493,68 @@ void MapView::draw_night(ImDrawList* list, const Location& sun) {
         ImVec2 a = screen(circle[i - 1].latitude, circle[i - 1].longitude), b = screen(circle[i].latitude, circle[i].longitude);
         if (std::fabs(a.x - b.x) < 180 * view_.scale) list->AddLine(a, b, IM_COL32(214, 181, 122, 90), 1.2f);
     }
+}
+
+// Gün boyunca akan bir tayf: siyah gece, mor sabah, yeşil kuşluk, sarı öğle, turuncu ikindi, lacivert akşam.
+// Üç kerahat de kırmızıdır; ikindininki daha koyu.
+ImU32 MapView::period_color(Period period) {
+    switch (period) {
+        case Period::Sabah: return IM_COL32(136, 104, 196, 255);
+        case Period::GunesKerahati:
+        case Period::OgleKerahati: return IM_COL32(222, 62, 58, 255);
+        case Period::Kusluk: return IM_COL32(104, 178, 150, 255);
+        case Period::Ogle: return IM_COL32(240, 212, 106, 255);
+        case Period::Ikindi: return IM_COL32(232, 148, 62, 255);
+        case Period::IkindiKerahati: return IM_COL32(178, 34, 52, 255);
+        case Period::Aksam: return IM_COL32(44, 72, 158, 255);
+        case Period::Yatsi: return IM_COL32(8, 10, 18, 255);
+    }
+    return 0;
+}
+
+// Vakitler yalnız enleme ve yerel güneş saatine bağlıdır. Doku bu ikisine göre günde bir kez boyanır,
+// yer döndükçe haritanın üstünde kayar.
+std::vector<ImU32> MapView::paint_periods(double midnight, const Method& method) {
+    if (calendars_.empty() || !(calendars_method_ == method)) {
+        calendars_.clear(), calendars_method_ = method;
+        for (int y = 0; y < kPeriodsHeight; ++y) {
+            calendars_.emplace_back(Location{90 - (y + 0.5) * 180 / kPeriodsHeight, 0}, "", method);
+        }
+    }
+    const Date date = utc_date(midnight);
+    std::vector<ImU32> pixels(kPeriodsWidth * kPeriodsHeight);  // kutupta vaktin tanımsız olduğu satırlar saydam kalır
+    in_parallel([&](int first, int stride) {
+        for (int y = first; y < kPeriodsHeight; y += stride) {
+            const auto times = calendars_[y].times(date, 0);
+            if (!times) continue;
+            for (int x = 0; x < kPeriodsWidth; ++x) {
+                const ImU32 color = period_color(period_at(*times, midnight + (x + 0.5) * 86400 / kPeriodsWidth));
+                pixels[y * kPeriodsWidth + x] = (color & 0x00FFFFFF) | ImU32(kPeriodsVeil * 255) << IM_COL32_A_SHIFT;
+            }
+        }
+    });
+    return pixels;
+}
+
+bool MapView::draw_periods(ImDrawList* list, double time, const Method& method) {
+    const double midnight = std::floor(time / 86400) * 86400;
+    if (painting_.valid() && painting_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const std::vector<ImU32> pixels = painting_.get();
+        glBindTexture(GL_TEXTURE_2D, periods_);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kPeriodsWidth, kPeriodsHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        periods_day_ = painting_day_, periods_method_ = painting_method_, periods_ready_ = true;
+    }
+    if (!painting_.valid() && (!periods_ready_ || periods_day_ != midnight || !(periods_method_ == method))) {
+        painting_day_ = midnight, painting_method_ = method;
+        painting_ = std::async(std::launch::async, [this, midnight, method] { return paint_periods(midnight, method); });
+    }
+    if (!periods_ready_) return false;  // gün veya yöntem değişirken ise bir an önceki renkler kalır
+    // Kutbun ötesine, başlığın arkasına taşmasın.
+    const float north = screen(90, view_.longitude).y, south = screen(-90, view_.longitude).y;
+    list->PushClipRect(ImVec2(origin_.x, north), ImVec2(origin_.x + size_.x, south), true);
+    draw_texture(list, periods_, (time - midnight) / 86400 - 0.5);
+    list->PopClipRect();
+    return true;
 }
 
 void MapView::draw_path(ImDrawList* list, const std::vector<Location>& path, ImU32 color) const {

@@ -42,6 +42,10 @@ void test_order() {
                   latitude, longitude, date.year, date.month, date.day, t.imsak - midnight,
                   t.gunes - midnight, t.ogle - midnight, t.ikindi - midnight,
                   t.aksam - midnight, t.yatsi - midnight);
+            check(t.gunes <= t.israk && t.israk <= t.istiva && t.istiva == t.ogle - 600 &&
+                      t.ikindi <= t.isfirar && t.isfirar <= t.aksam,
+                  "enlem %.1f %d-%02d-%02d: kerahat sırası bozuk (%.0f %.0f %.0f)", latitude, date.year,
+                  date.month, date.day, t.israk - midnight, t.istiva - midnight, t.isfirar - midnight);
             double local_noon = (t.ogle + offset - midnight) / 3600;
             check(local_noon > 10 && local_noon < 15, "öğle yanlış günde: %.1f", local_noon);
             check(t.aksam - t.gunes >= 5 * 3600 - 60, "gündüz 5 saatten kısa");
@@ -89,6 +93,13 @@ void test_solar() {
                 {sun.imsak.time, diyanet.imsak}, {sun.gunes.time - 420, diyanet.gunes},
                 {sun.ogle + 300, diyanet.ogle}, {sun.ikindi.time + 240, diyanet.ikindi},
                 {sun.aksam.time + 420, diyanet.aksam}, {sun.yatsi.time, diyanet.yatsi}};
+            // Fetvalar kitabı ılıman bölge için 40-50 dakika der; güneşin eğimine göre biraz oynar.
+            check(std::fabs(altitude(diyanet.israk) - 5) < 0.4 && std::fabs(altitude(diyanet.isfirar) - 5) < 0.4,
+                  "enlem %.1f gün %d: kerahatte güneş %.2f ve %.2f derece", latitudes[j], day,
+                  altitude(diyanet.israk), altitude(diyanet.isfirar));
+            for (double length : {diyanet.israk - diyanet.gunes, diyanet.aksam - diyanet.isfirar}) {
+                check(length >= 30 * 60 && length <= 50 * 60, "enlem %.1f gün %d: kerahat %.0f dk", latitudes[j], day, length / 60);
+            }
             for (auto [exact, published] : pairs) {
                 int difference = int(std::fabs(exact - published));
                 if (difference > worst) worst = difference;
@@ -127,6 +138,133 @@ void test_estimation_limit() {
           real.yatsi - estimated.yatsi);
 }
 
+// Yüksek enlem yöntemleri ve asr-ı sani, api.aladhan.com ile. Orada temkin yoktur; bizde pay, temkinli
+// akşam ile güneş arasındaki geceden alındığından fark temkinin izin verdiği aralıkta kalmalı.
+void test_methods() {
+    const std::map<std::string, HighLatitude> names = {
+        {"gece-yarisi", HighLatitude::Middle}, {"yedide-bir", HighLatitude::Seventh}, {"aci", HighLatitude::Angle}};
+    double worst = 0, worst_asr = 0;
+    int limited = 0, grazing = 0;
+    const auto rows = read_csv("tests/data/aladhan.csv");
+    for (const Row& row : rows) {
+        const std::string date = row.at("date");
+        const Date day{std::stoi(date), std::stoi(date.substr(5)), std::stoi(date.substr(8))};
+        const HighLatitude rule = names.at(row.at("method"));
+        const Location location{number(row, "latitude"), number(row, "longitude")};
+        // Karşılaştırma verisinde yatsı her yerde 16 derecedir; ABD kuralı güneyde de onu verir.
+        const auto times = PrayerCalendar(location, "US", {Asr::Sani, rule}).times(day, std::round(location.longitude / 15) * 3600);
+        check(times.has_value(), "%s %s: vakit yok", row.at("place").c_str(), date.c_str());
+        if (!times) continue;
+        // Bizim vaktimizden farkı, dakika; veri yalnız saati verdiğinden günün farkı atılır.
+        auto difference = [&](double time, const char* key) {
+            const double clock = std::stoi(row.at(key)) * 60 + std::stoi(row.at(key).substr(3));
+            return std::remainder(time / 60 - clock, 1440);
+        };
+        auto portion = [&](double angle) { return rule == HighLatitude::Middle ? 0.5 : rule == HighLatitude::Seventh ? 1.0 / 7 : angle / 60; };
+        // Payın ucu temkinle kayar: gece 14 dakika kısadır, uçları 7'şer dakika içeridedir.
+        const double sahur = -7 + 14 * portion(18), yatsi = 7 - 14 * portion(16);
+        const double got[] = {difference(times->imsak, "fajr"), difference(times->yatsi, "isha")};
+        const double shift[] = {sahur, yatsi};
+        for (int i = 0; i < 2; ++i) {
+            const double outside = std::max({0.0, std::min(0.0, shift[i]) - got[i], got[i] - std::max(0.0, shift[i])});
+            // Alaca karanlığın ufka teğet kaldığı günde 0,02 derece birkaç dakika eder. Orada ölçü güneşin açısıdır.
+            const double angle = sun_position(i ? times->yatsi : times->imsak, location).altitude + (i ? 16 : 18);
+            if (outside > 2 && std::fabs(angle) < 0.03) {
+                ++grazing;
+                continue;
+            }
+            worst = std::max(worst, outside);
+            check(outside <= 2, "%s %s %s: %s %.1f dk", row.at("place").c_str(), date.c_str(), row.at("method").c_str(),
+                  i ? "yatsı" : "imsak", got[i]);
+        }
+        limited += times->estimated;
+        const double asr = std::fabs(difference(times->ikindi, "asr") - 4);
+        worst_asr = std::max(worst_asr, asr);
+        check(asr <= 2, "%s %s: asr-ı sani %.1f dk", row.at("place").c_str(), date.c_str(), asr);
+    }
+    std::printf("  Aladhan, %zu gün (%d tanesinde pay sınırlıyor): imsak ve yatsı en çok %.1f dk, asr-ı sani %.1f dk; "
+                "%d vakit açısıyla doğrulandı\n", rows.size(), limited, worst, worst_asr, grazing);
+    check(grazing <= 3, "açıyla doğrulanan vakit çok: %d", grazing);
+}
+
+// Yöntem her enlemde ve her gün vakit vermeli; Türkiye'de yalnız ikindi değişmeli.
+void test_method_range() {
+    const HighLatitude rules[] = {HighLatitude::Middle, HighLatitude::Seventh, HighLatitude::Angle};
+    parallel_for(181, [&](size_t j) {
+        const double latitude = std::clamp(double(j) - 90, -89.9, 89.9);
+        for (HighLatitude rule : rules) {
+            PrayerCalendar calendar({latitude, 10}, "", {Asr::Sani, rule});
+            for (int i = 0; i < 365; i += 3) {
+                const auto t = calendar.times(day_of_year(2027, i), 3600);
+                check(t && t->imsak <= t->gunes && t->gunes <= t->israk && t->israk <= t->istiva && t->istiva < t->ogle &&
+                          t->ogle <= t->ikindi && t->ikindi <= t->isfirar && t->isfirar <= t->aksam && t->aksam <= t->yatsi &&
+                          t->yatsi - 86400 <= t->imsak + 120,
+                      "enlem %.1f gün %d yöntem %d: sıra bozuk", latitude, i, int(rule));
+                if (t && std::fabs(latitude) < 80) {
+                    check(t->imsak < t->gunes && t->ikindi < t->aksam && t->aksam < t->yatsi, "enlem %.1f gün %d: vakit yok oldu", latitude, i);
+                }
+            }
+        }
+    });
+    PrayerCalendar plain({41, 29}, "TR");
+    double least = 1e9, most = 0;
+    for (HighLatitude rule : rules) {
+        PrayerCalendar other({41, 29}, "TR", {Asr::Sani, rule});
+        for (int i = 0; i < 365; ++i) {
+            const PrayerTimes a = *plain.times(day_of_year(2027, i), 10800), b = *other.times(day_of_year(2027, i), 10800);
+            check(a.imsak == b.imsak && a.gunes == b.gunes && a.ogle == b.ogle && a.aksam == b.aksam && a.yatsi == b.yatsi &&
+                      a.israk == b.israk && a.isfirar == b.isfirar, "İstanbul'da yalnız ikindi değişmeli, gün %d", i);
+            least = std::min(least, b.ikindi - a.ikindi), most = std::max(most, b.ikindi - a.ikindi);
+        }
+    }
+    std::printf("  İstanbul'da asr-ı sani, asr-ı evvelden %.0f-%.0f dk sonra\n", least / 60, most / 60);
+}
+
+// Kerahatin uçlarında güneşin açısı, dünyanın her yerinde.
+void test_kerahat_angles() {
+    double low = 1e9, high = -1e9;
+    for (double latitude : {-50.0, -30.0, 0.0, 21.4, 39.9, 52.5, 58.0}) {
+        const Location location{latitude, 32.9};
+        PrayerCalendar calendar(location, "");
+        for (int i = 0; i < 365; i += 7) {
+            const Date date = day_of_year(2027, i);
+            const PrayerTimes t = *calendar.times(date, 10800);
+            const double transit = solar_transit(unix_time(date) + 43200 - 10800, location);
+            for (double time : {t.istiva, t.ogle}) {
+                const double angle = std::fabs(time - transit) / 240;  // güneş saatte 15 derece döner
+                low = std::min(low, angle), high = std::max(high, angle);
+            }
+        }
+    }
+    std::printf("  Öğle kerahatinin iki ucunda saat açısı %.2f-%.2f derece\n", low, high);
+    check(low > 1.25 - 0.22 && high < 1.25 + 0.22, "öğle kerahatinin saat açısı %.2f-%.2f", low, high);  // yuvarlama payı
+    // Kutup dairesinin iki yanı: kışın güneş 5 dereceye çıkmaz, yazın altına inmez.
+    const PrayerTimes winter = *PrayerCalendar({64, 20}, "").times({2027, 12, 21}, 3600);
+    check(winter.israk == winter.istiva && winter.isfirar == winter.ikindi, "64. enlemde kışın gündüz hep kerahat olmalı");
+    const PrayerTimes summer = *PrayerCalendar({80, 20}, "").times({2027, 6, 21}, 3600);
+    check(summer.israk == summer.gunes && summer.isfirar == summer.aksam, "80. enlemde yazın kerahat olmamalı");
+}
+
+// Her vaktin ilk ve son anı doğru vakte düşmeli.
+void test_periods() {
+    const PrayerTimes t = *PrayerCalendar({39.9, 32.9}, "TR").times({2027, 3, 1}, 10800);
+    const std::pair<double, Period> starts[] = {
+        {t.imsak, Period::Sabah}, {t.gunes, Period::GunesKerahati}, {t.israk, Period::Kusluk},
+        {t.istiva, Period::OgleKerahati}, {t.ogle, Period::Ogle}, {t.ikindi, Period::Ikindi},
+        {t.isfirar, Period::IkindiKerahati}, {t.aksam, Period::Aksam}, {t.yatsi, Period::Yatsi}};
+    Period before = Period::Yatsi;
+    for (auto [start, period] : starts) {
+        check(period_at(t, start - 1) == before, "%.0f öncesi yanlış vakit", start);
+        check(period_at(t, start) == period, "%.0f başında yanlış vakit", start);
+        before = period;
+    }
+    // Yazın kuzeyde yatsı gece yarısından sonra girer; o ana dek akşamdır.
+    const PrayerTimes summer = *PrayerCalendar({57, 0}, "GB").times({2027, 6, 21}, 7200);
+    const double midnight = unix_time({2027, 6, 21}) - 7200;
+    check(summer.yatsi > midnight + 86400, "57. enlemde haziranda yatsı gece yarısını aşmalı");
+    check(period_at(summer, midnight + 60) == Period::Aksam, "gece yarısından hemen sonra hâlâ akşam");
+}
+
 void test_undefined_near_pole() {
     check(!PrayerCalendar({89, 0}, "").times({2027, 12, 21}, 0), "kutup gecesinde vakit tanımsız olmalı");
     check(PrayerCalendar({82, 0}, "").times({2027, 12, 21}, 0).has_value(), "82° tanımlı olmalı");
@@ -140,6 +278,10 @@ int main() {
     test_continuity();
     test_yatsi_country();
     test_estimation_limit();
+    test_methods();
+    test_method_range();
+    test_kerahat_angles();
+    test_periods();
     test_undefined_near_pole();
     return report("test_prayer");
 }

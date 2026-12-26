@@ -45,11 +45,19 @@ void test_file() {
     check(save_settings(directory, {"Kadıköy", 40.978812, -0.0001}), "üstüne yazılamadı");
     auto read = load_settings(directory);
     check(read && read->place == "Kadıköy" && read->latitude == 40.978812 && read->longitude == -0.0001, "okunan farklı");
+    check(read && read->method == Method{}, "yöntem seçilmeden Diyanet'inki olmalı");
+    for (Asr asr : {Asr::Evvel, Asr::Sani}) {
+        for (auto high : {HighLatitude::Diyanet, HighLatitude::Middle, HighLatitude::Seventh, HighLatitude::Angle}) {
+            check(save_settings(directory, {"", 1, 2, {asr, high}}), "yöntem yazılamadı");
+            read = load_settings(directory);
+            check(read && read->method == Method{asr, high}, "okunan yöntem farklı");
+        }
+    }
     check(std::distance(fs::directory_iterator(directory), {}) == 1, "geçici dosya kaldı");
 
-    write(directory, "\n# not\n  enlem=1.5\r\nboylam =  2 \r\nbilinmeyen = 3\nbozuk satır\n");
+    write(directory, "\n# not\n  enlem=1.5\r\nboylam =  2 \r\nbilinmeyen = 3\nbozuk satır\nikindi = sonraki\nyuksek-enlem = yok\n");
     read = load_settings(directory);
-    check(read && read->place.empty() && read->latitude == 1.5 && read->longitude == 2, "elle yazılan dosya");
+    check(read && read->place.empty() && read->latitude == 1.5 && read->longitude == 2 && read->method == Method{Asr::Sani}, "elle yazılan dosya");
     for (const char* bad : {"", "enlem = 1\n", "enlem = 91\nboylam = 0\n", "enlem = 1\nboylam = 181\n",
                             "enlem = nan\nboylam = 0\n", "enlem = 1,5\nboylam = 0\n", "enlem = x\nboylam = 0\n"}) {
         write(directory, bad);

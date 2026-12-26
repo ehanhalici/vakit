@@ -6,6 +6,12 @@ Dünyanın herhangi bir yeri için Güneş'in ve Ay'ın konumunu, Diyanet'e gör
 
 Haritada Güneş ve Ay o an tam tepede oldukları noktada durur; çizgiler önlerindeki 24 saatin yoludur. Yer adına basınca yer seçimi açılır; ad yazarak ya da haritaya tıklayarak yer seçilir. Yaklaştıkça il ve ilçe sınırları görünür. Gün çubuğu sürüklenerek başka bir saate, tarihe tıklanarak başka bir güne gidilir. Kaydırılan harita çift tıklayınca yeniden bütün dünyayı gösterir.
 
+Haritanın köşesindeki **Vakitler** düğmesi, gündüz ve gece yerine her yerin o anda içinde bulunduğu vakti renklendirir; renklerin anlamı vakitlerin altındaki çubuklarda ve gün çubuğunda görünür. Kırmızı, kerahat vaktidir.
+
+![Vakitler görünümü](example-vakitler.png)
+
+Her vaktin altındaki çubuk, o vakit geçtikçe dolar. Çubuktaki kırmızı bölüm kerahattir: güneş doğduktan sonra, öğleden hemen önce ve ikindinin sonunda. Sırası gelene kadar soluktur, kerahat girince parlak kırmızı dolar. Öğleninki kısa olduğundan, seçilebilsin diye biraz geniş çizilir. Öğle ve ikindi kerahatine bir saat kala geri sayım başlar; kerahat sürerken kalan süre kırmızıyla yazılır.
+
 Yerleşim pencereye uyar: geniş ekranda bilgiler tek şeritte, dikey ekranda haritanın altında alt alta, yatay telefonda ise köşelerde ve alttaki ince şeritte durur. Telefon görünümü bilgisayarda boyut verilerek denenebilir: `./main 390x844` veya `./main 844x390`.
 
 ## Yöntem
@@ -29,7 +35,35 @@ Diyanet'in açıkladığı açılar ve temkin süreleri kullanılır:
 
 Yatsı, kuzeyde 44,4° enleminin üstünde ve bazı ülkelerde 16° ile hesaplanır. Yazın gecenin tam kararmadığı yerlerde Diyanet'in takdir yöntemi uygulanır. Diyanet'in yayımlamadığı yuvarlama gibi ayrıntılar, vakit tablolarından çıkarılmıştır.
 
-Bir vaktin üstüne gelince, Diyanet'in verdiği saat ile olayın gökte gerçekleştiği an arasındaki fark görünür.
+**Vakitler** düğmesinin yanındaki ayar düğmesiyle iki seçim yapılır; ikisi de saklanır. Seçilmezse vakitler Diyanet takvimininkidir.
+
+- **İkindi vakti:** *Erken* ikindi, gölge öğle gölgesinden bir boy uzayınca (Şafii, Maliki, Hanbeli; Diyanet takvimi), *sonraki* ikindi iki boy uzayınca (Hanefi) girer. İstanbul'da arası mevsime göre 36-74 dakikadır.
+- **Yüksek enlemler:** 44,4° enleminin ötesinde imsak ve yatsının yöntemidir; daha güneydeki yerleri, dolayısıyla Türkiye'yi etkilemez.
+
+| Yöntem | Yatsı akşamdan, imsak güneşten en çok ne kadar uzak olabilir? |
+|---|---|
+| Diyanet'in takdiri | son imsakın oluştuğu günün oranı kadar, 20 dakikalık geçişle |
+| Gece yarısı | gecenin yarısı |
+| Gecenin yedide biri | gecenin 1/7'si |
+| Açı tabanlı | gecenin açı ÷ 60'ı: imsakta 18/60, yatsıda 16/60 |
+
+Son üçü ve sonraki ikindi, 6 şehirde 666 günün [Aladhan](https://aladhan.com) vakitleriyle karşılaştırıldı; temkin farkı dışında en çok 2 dakika ayrılıyor.
+
+Kerahat vakitlerinin üçü de dakikayla değil, güneşin açısıyla bulunur:
+
+| Kerahat | Başlangıç | Bitiş |
+|---|---|---|
+| Sabah | Güneş vakti | Güneş 5° (bir mızrak boyu) yükselince |
+| Öğle | Güneş tepe noktasına 1,25° kala | Tepe noktasını 1,25° geçince (öğle vakti) |
+| İkindi | Güneş 5°'ye inince | Akşam vakti |
+
+- **Sabah:** Açı Diyanet'indir (Din İşleri Yüksek Kurulu, *Fetvalar*, 222). Diyanet'in yayımladığı 60 bayram namazı saatiyle karşılaştırıldı: %95'i birebir, biri dışında hepsi en çok 1 dakika farklıdır.
+- **Öğle:** Açı, güneşin saat açısıdır. Güneş toplam 2,5°'yi dünyanın her yerinde 10 dakikada alır; Diyanet'in "öğleye 10 dakika kala" ölçüsünün karşılığıdır.
+- **İkindi:** Diyanet açı yazmaz, sabahla aynı süreyi (40-50 dakika) verir. Açı, isfirarı sabahki gibi 5° ile tarif eden [Türkiye Takvimi](https://www.turktakvim.com/pdf/en.1.pdf)'ndendir. Türkiye'de 35-46 dakika tutar.
+
+Kışın güneşin 5°'ye hiç çıkmadığı kuzeyde kerahat öğleye kadar ve ikindinin başından beri sürer; yazın hiç 5°'nin altına inmediği yerde sabah ve ikindi kerahati olmaz.
+
+Bir vaktin üstüne gelince, Diyanet'in verdiği saat ile olayın gökte gerçekleştiği an arasındaki fark ve kerahatin saatleri görünür.
 
 189 ülkedeki 274 yerin 2021-2027 tablolarından alınan yaklaşık 296 bin vakitle karşılaştırıldı:
 
@@ -51,6 +85,8 @@ Hicri tarih ve gün adı gece yarısı değil, akşam vaktinde değişir: perşe
 ### Harita ve yerler
 
 Yaklaşık 238 bin şehir, ilçe ve kasaba vardır. Tıklanan noktanın adı ve saat dilimi en yakın yerleşimden alınır, vakitler ise tam o noktaya göre hesaplanır. Saat dilimi kuralları (IANA) programla birlikte gelir; cihazınki daha yeniyse o kullanılır. ≈ ile gösterilen rakımlar yaklaşıktır.
+
+Vakitler görünümü, her enlem için Diyanet kuralıyla hesaplanır. Ülkeye göre değişen yatsı açısı haritada gözetilmez; o ülkelerde yatsının rengi birkaç dakika geç başlar, alttaki saatler ise kesindir.
 
 Kaynaklar: yerler [GeoNames](https://www.geonames.org) (CC BY 4.0) ve Diyanet yer listesi, il ve ilçe sınırları [geoBoundaries](https://www.geoboundaries.org) (CC BY 4.0, sadeleştirilmiş), ülkeler ve göller [Natural Earth](https://www.naturalearthdata.com), rakım NOAA ETOPO1.
 

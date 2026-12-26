@@ -4,6 +4,8 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <mutex>
 #include <utility>
 
 namespace vakit {
@@ -22,6 +24,17 @@ constexpr double kGunesMargin = -7 * kMinute;
 constexpr double kOgleMargin = 5 * kMinute;
 constexpr double kIkindiMargin = 4 * kMinute;
 constexpr double kAksamMargin = 7 * kMinute;
+
+// Kerahat; hepsi güneşin açısıyladır. Diyanet sabahın sonu için 5 derece (bir mızrak boyu) der, bayram
+// namazı saatleri de budur (test_diyanet). İkindi için açı yazmaz, sabahla aynı süreyi verir; Türkiye
+// Takvimi açıkça 5 derece der.
+constexpr double kKerahatAltitude = 5;
+// Öğle kerahati, güneş tepe noktasına 1,25 derecelik saat açısı kala başlar, onu 1,25 derece geçince
+// biter. Bitişi öğle vaktidir: öğlenin temkini bu açının süresidir. Diyanet'in "öğleye 10 dakika kala"
+// ölçüsü de budur; güneş 2,5 dereceyi dünyanın her yerinde 10 dakikada alır.
+constexpr double kIstivaHourAngle = 1.25;
+constexpr double kSecondsPerDegree = 240;  // güneşin saat açısı saatte 15 derece ilerler
+static_assert(kOgleMargin == kIstivaHourAngle * kSecondsPerDegree);
 
 // Takdir
 // Yayımlanan tablolardan: takdir 44,382°'de yok (Mali Zvornik), 44,387°'de var (Cuneo).
@@ -47,10 +60,21 @@ double hour_angle(double latitude, double declination, double altitude) {
     return std::fabs(cosine) <= 1 ? std::acos(cosine) / kDegree * 240 : kNever;
 }
 
-// Cismin gölgesinin öğle gölgesinden bir boy uzun olduğu yükseklik (asr-ı evvel).
-double asr_altitude(double noon_zenith) {
+// Cismin gölgesinin öğle gölgesinden bir (asr-ı evvel) veya iki (asr-ı sani) boy uzun olduğu yükseklik.
+double asr_altitude(double noon_zenith, Asr asr) {
     if (noon_zenith >= 90) return kNever;  // güneş doğmuyor, gölge yok
-    return std::atan(1 / (1 + std::tan(noon_zenith * kDegree))) / kDegree;
+    return std::atan(1 / ((asr == Asr::Sani ? 2 : 1) + std::tan(noon_zenith * kDegree))) / kDegree;
+}
+
+// Güneşin 00:00 UTC'deki konumu yere bağlı değildir. Bir mevsimlik hesabın hemen bütün süresi
+// budur; saklanınca başka bir yerin mevsimi, haritada da bütün enlemlerinki hemen çıkar.
+SunEphemeris midnight_ephemeris(double midnight) {
+    static std::mutex mutex;
+    static std::map<double, SunEphemeris> known;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (auto found = known.find(midnight); found != known.end()) return found->second;
+    if (known.size() > 5000) known.clear();
+    return known[midnight] = sun_ephemeris(midnight);
 }
 
 double yatsi_altitude(const Location& location, std::string_view country) {
@@ -63,7 +87,7 @@ double yatsi_altitude(const Location& location, std::string_view country) {
 }  // namespace
 
 SolarPrayerTimes solar_prayer_times(Date date, const Location& location,
-                                    std::string_view country, double utc_offset) {
+                                    std::string_view country, double utc_offset, Asr method) {
     const double transit =
         solar_transit(unix_time(date) + kDay / 2 - utc_offset, location);
     auto crossing = [&](double altitude, Side side) {
@@ -71,7 +95,7 @@ SolarPrayerTimes solar_prayer_times(Date date, const Location& location,
     };
     double noon_zenith = 90 - sun_position(transit, location).altitude;
     SunEvent asr{EventStatus::AlwaysBelow, 0};
-    if (noon_zenith < 90) asr = crossing(asr_altitude(noon_zenith), Side::Evening);
+    if (noon_zenith < 90) asr = crossing(asr_altitude(noon_zenith, method), Side::Evening);
     return {crossing(kImsakAltitude, Side::Morning),
             crossing(kStandardHorizon, Side::Morning),
             transit,
@@ -80,12 +104,12 @@ SolarPrayerTimes solar_prayer_times(Date date, const Location& location,
             crossing(yatsi_altitude(location, country), Side::Evening)};
 }
 
-PrayerCalendar::PrayerCalendar(const Location& location, std::string_view country)
-    : location_(location), yatsi_altitude_(yatsi_altitude(location, country)) {}
+PrayerCalendar::PrayerCalendar(const Location& location, std::string_view country, Method method)
+    : location_(location), yatsi_altitude_(yatsi_altitude(location, country)), method_(method) {}
 
 PrayerCalendar::Day PrayerCalendar::solar_day(double midnight) const {
     const double latitude = location_.latitude;
-    const SunEphemeris at_midnight = sun_ephemeris(midnight);
+    const SunEphemeris at_midnight = midnight_ephemeris(midnight);
     const double mean_noon = kDay / 2 - location_.longitude * 240;
 
     const double declination = at_midnight.declination;
@@ -107,10 +131,50 @@ PrayerCalendar::Day PrayerCalendar::solar_day(double midnight) const {
     day.aksam = std::max(sunset + kAksamMargin, day.ogle + kShortest / 2);
     day.imsak = crossing(kImsakAltitude, -1);
     day.yatsi = crossing(yatsi_altitude_, +1);
-    double asr = crossing(asr_altitude(std::fabs(latitude - declination)), +1);
+    double asr = crossing(asr_altitude(std::fabs(latitude - declination), method_.asr), +1);
     day.ikindi = std::isnan(asr) ? day.ogle : std::max(day.ogle, asr + kIkindiMargin);
+    day.israk = crossing(kKerahatAltitude, -1);
+    day.isfirar = crossing(kKerahatAltitude, +1);
+    if (std::isnan(day.israk)) {
+        const bool always_low = 90 - std::fabs(latitude - declination) < kKerahatAltitude;
+        day.israk = always_low ? day.ogle : day.gunes;
+        day.isfirar = always_low ? day.ogle : day.aksam;
+    }
     day.estimated = false;
     return day;
+}
+
+// İmsak ve yatsıyı gecenin seçilen payıyla sınırlar; oluşmayan alamet (NaN) da payın ucuna gelir.
+// Diyanet güneşin yerini günde bir alır; alaca karanlık ufka teğetken bu 15 dakikayı bulur. Burada
+// Diyanet'le birebirlik aranmadığından alamet, güneşin o andaki yeriyle bulunur.
+void PrayerCalendar::limit_twilight(double first_midnight) {
+    const double mean_noon = kDay / 2 - location_.longitude * 240;
+    auto crossing = [&](double midnight, double altitude, int side, double time) {
+        const SunEphemeris from = midnight_ephemeris(midnight), to = midnight_ephemeris(midnight + kDay);
+        for (int i = 0; i < 6; ++i) {
+            const double part = time / kDay;
+            const double declination = from.declination + part * (to.declination - from.declination);
+            const double equation = from.equation_of_time + part * (to.equation_of_time - from.equation_of_time);
+            time = mean_noon - equation + side * hour_angle(location_.latitude, declination, altitude);
+        }
+        return time;
+    };
+    auto portion = [&](double altitude) {
+        return method_.high_latitude == HighLatitude::Middle    ? 1.0 / 2
+               : method_.high_latitude == HighLatitude::Seventh ? 1.0 / 7
+                                                                : -altitude / 60;
+    };
+    double midnight = first_midnight - kDay;
+    for (Day& day : season_) {
+        midnight += kDay;
+        day.imsak = crossing(midnight, kImsakAltitude, -1, day.gunes);
+        day.yatsi = crossing(midnight, yatsi_altitude_, +1, day.aksam);
+        const double night = kDay + day.gunes - day.aksam;
+        const double imsak = day.gunes - portion(kImsakAltitude) * night;
+        const double yatsi = day.aksam + portion(yatsi_altitude_) * night;
+        if (!(day.imsak >= imsak)) day.imsak = imsak, day.estimated = true;
+        if (!(day.yatsi <= yatsi)) day.yatsi = yatsi, day.estimated = true;
+    }
 }
 
 // Gündönümü ortada olmak üzere bir yıllık vakitler; takdir burada uygulanır.
@@ -145,8 +209,15 @@ bool PrayerCalendar::build_season(int solstice_year) {
         }
     }
     for (int i = 0; i < count; ++i) {
-        days[i].gunes = std::max(days[i].gunes, earliest[i]);
-        days[i].aksam = std::min(days[i].aksam, latest[i]);
+        // Kerahatin süresi değişmez; güneş ve akşamla birlikte kayar.
+        const double later = std::max(0.0, earliest[i] - days[i].gunes);
+        const double sooner = std::max(0.0, days[i].aksam - latest[i]);
+        days[i].gunes += later, days[i].israk += later;
+        days[i].aksam -= sooner, days[i].isfirar -= sooner;
+    }
+    if (method_.high_latitude != HighLatitude::Diyanet) {
+        limit_twilight(solstice - middle * kDay);
+        return true;
     }
 
     // 2. İmsakın oluşmadığı günler [first, last]. Oran, son oluşan imsak gününde
@@ -244,9 +315,28 @@ std::optional<PrayerTimes> PrayerCalendar::times(Date date, double utc_offset) {
     auto finish = [&](double time) {
         return midnight + std::round((time + shift) / kMinute) * kMinute;
     };
-    return PrayerTimes{finish(day.imsak),  finish(day.gunes), finish(day.ogle),
-                       finish(day.ikindi), finish(day.aksam), finish(day.yatsi),
-                       day.estimated};
+    PrayerTimes times{finish(day.imsak),  finish(day.gunes), finish(day.ogle),
+                      finish(day.ikindi), finish(day.aksam), finish(day.yatsi),
+                      finish(day.israk),  0,                 finish(day.isfirar), day.estimated};
+    // 81 derecenin ötesinde takdirî 5 saatlik gündüz veya gece, gerçek alametleri aşabilir; sıra korunur.
+    times.imsak = std::min(times.imsak, times.gunes);
+    times.ikindi = std::min(times.ikindi, times.aksam);
+    times.yatsi = std::max(times.yatsi, times.aksam);
+    // Kışın yüksek enlemde kerahatler kuşluğun veya ikindinin tamamını kaplayabilir, onları aşamaz.
+    times.istiva = std::max(times.gunes, finish(day.ogle - 2 * kIstivaHourAngle * kSecondsPerDegree));
+    times.israk = std::clamp(times.israk, times.gunes, times.istiva);
+    times.isfirar = std::clamp(times.isfirar, times.ikindi, times.aksam);
+    return times;
+}
+
+Period period_at(const PrayerTimes& t, double time) {
+    if (time < t.imsak) return time + kDay < t.yatsi ? Period::Aksam : Period::Yatsi;
+    const std::pair<double, Period> starts[] = {
+        {t.gunes, Period::Sabah},   {t.israk, Period::GunesKerahati},    {t.istiva, Period::Kusluk},
+        {t.ogle, Period::OgleKerahati}, {t.ikindi, Period::Ogle},        {t.isfirar, Period::Ikindi},
+        {t.aksam, Period::IkindiKerahati}, {t.yatsi, Period::Aksam}};
+    for (auto [end, period] : starts) if (time < end) return period;
+    return Period::Yatsi;
 }
 
 }  // namespace vakit

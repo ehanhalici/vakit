@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Diyanet'in yayımladığı vakitleri toplar: tests/data/diyanet.csv, diyanet_places.csv
+"""Diyanet'in yayımladığı vakitleri toplar: tests/data/diyanet.csv, diyanet_places.csv,
+diyanet_bayram.csv
 
 Kaynaklar:
   * namazvakitleri.diyanet.gov.tr: içinde bulunulan/gelecek yılın tam tablosu
@@ -221,9 +222,20 @@ def parse_tables(page):
     return days
 
 
+def parse_eids(page):
+    """Sayfadaki bayram namazı saatleri, {tarih: saat}. Güneş doğduktan sonraki kerahatin bittiği andır."""
+    box = re.search(r'(?s)<div class="bayram-vakit-wrapper".*?<div class="today-day-info', page)
+    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", box[0])).split()) if box else ""
+    return {datetime.date(int(year), MONTHS.index(month) + 1, int(day)): time
+            for day, month, year, time in re.findall(
+                r"(\d{1,2}) (\w+) (\d{4}) \w+ \d{1,2} \w+ 14\d\d .*?(\d\d:\d\d):\d\d", text)
+            if month in MONTHS}
+
+
 def current_days(place):
     page = cached(f"live/{place.id}.html", f"{SITE}/tr-TR/{place.id}/x-icin-namaz-vakti")
-    return parse_tables(page.decode("utf8", "replace"))
+    page = page.decode("utf8", "replace")
+    return parse_tables(page), parse_eids(page)
 
 
 def archive_index():
@@ -289,8 +301,9 @@ def archived_days(job):
                       f"{ARCHIVE}/web/{timestamp}id_/{url}")
     except (RuntimeError, urllib.error.HTTPError) as error:
         print(f"  atlandı, {error}", file=sys.stderr)
-        return place, {}
-    return place, parse_tables(page.decode("utf8", "replace"))
+        return place, {}, {}
+    page = page.decode("utf8", "replace")
+    return place, parse_tables(page), parse_eids(page)
 
 
 def utc_offset_minutes(place, day):
@@ -303,22 +316,24 @@ def main():
     places = load_places()
     print(f"GeoNames ile eşleşen Diyanet yeri: {len(places)}")
     by_id = {place.id: place for place in places}
-    rows, used = {}, {}
+    rows, eids, used = {}, {}, {}
 
-    def add(place, days):
+    def add(place, days, eid_days):
         for day, times in days.items():
             used[place.id] = place
             rows[int(place.id), day] = [place.id, day, utc_offset_minutes(place, day), *times]
+        for day, time in eid_days.items():
+            eids[int(place.id), day] = [place.id, day, utc_offset_minutes(place, day), time]
 
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         chosen = choose_current(places)
         chosen += [by_id[i] for i in RULE_PLACES + EDGE_PLACES if i in by_id]
-        for place, days in zip(chosen, pool.map(current_days, chosen)):
-            add(place, days)
+        for place, found in zip(chosen, pool.map(current_days, chosen)):
+            add(place, *found)
         countries = choose_countries(places, chosen)
-        for place, days in zip(countries, pool.map(current_days, countries)):
+        for place, (days, eid_days) in zip(countries, pool.map(current_days, countries)):
             add(place, {day: times for day, times in days.items()
-                        if day.toordinal() % COUNTRY_DAY_STEP == 0})
+                        if day.toordinal() % COUNTRY_DAY_STEP == 0}, eid_days)
     country_ids = {place.id for place in countries}
     print(f"Güncel tablo: {len(chosen)} + {len(countries)} yer, {len(rows)} gün")
 
@@ -326,8 +341,8 @@ def main():
     print(f"Arşiv: {len({job[0].id for job in jobs})} yer, {len(jobs)} kopya")
     # Arşiv yükü sınırlıyor; ikiden fazla eşzamanlı istek reddediliyor.
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        for place, days in pool.map(archived_days, jobs):
-            add(place, days)
+        for place, days, eid_days in pool.map(archived_days, jobs):
+            add(place, days, eid_days)
 
     DATA.mkdir(parents=True, exist_ok=True)
     with (DATA / "diyanet_places.csv").open("w", newline="") as file:
@@ -342,6 +357,10 @@ def main():
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(["place", "date", "utc_offset", *PRAYERS])
         writer.writerows(row for _, row in sorted(rows.items()))
+    with (DATA / "diyanet_bayram.csv").open("w", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(["place", "date", "utc_offset", "bayram"])
+        writer.writerows(row for (place, _), row in sorted(eids.items()) if str(place) in used)
     years = collections.Counter(day.year for _, day in rows)
     print(f"Toplam {len(used)} yer, {len(rows)} gün: {dict(sorted(years.items()))}")
 
