@@ -120,4 +120,6 @@ make android
 
 USB hata ayıklaması açık bir telefona `make android-install` kurar.
 
+Ana ekrana eklenebilen yedi widget vardır: ikisi sıradaki vakti, biri aynısını ince şeritte, dördü altı vakti gösterir. Yer ve ayarlar uygulamada seçilenlerdir. Widget'lar arka planda çalışmaz: görünüşleri günde on kadar kez, vakit veya kerahat değişince yenilenir, geri sayımı Android'in kendi sayacı işletir. Uyuyan telefonu uyandırmazlar.
+
 `make android-release` Google Play'e yüklenecek paketi (AAB) üretir. Paket, `android/keystore.properties` dosyasında `storeFile`, `storePassword`, `keyAlias` ve `keyPassword` yazılıysa imzalanır; bu dosya depoya girmez.

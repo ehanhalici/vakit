@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iomanip>
 #include <locale>
+#include <map>
 #include <sstream>
 #include <system_error>
 
@@ -12,7 +13,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr char kFolder[] = "vakit", kFile[] = "vakit.conf";
+constexpr char kFolder[] = "vakit", kFile[] = "vakit.conf", kPlaceFile[] = "yer.conf";
 
 // Asr ve HighLatitude sırasıyla
 constexpr const char* kAsr[] = {"erken", "sonraki"};
@@ -37,6 +38,57 @@ std::optional<double> parse_number(const std::string& text) {
     double value;
     if (!(stream >> value) || !(stream >> std::ws).eof()) return {};
     return value;
+}
+
+// "ad = değer" satırları; okunamazsa boş.
+using Values = std::map<std::string, std::string>;
+Values read_values(const fs::path& path) {
+    Values values;
+    std::ifstream file(path);
+    for (std::string line; std::getline(file, line);) {
+        const std::size_t equals = line.find('=');
+        if (line[0] != '#' && equals != std::string::npos) values[trim(line.substr(0, equals))] = trim(line.substr(equals + 1));
+    }
+    return values;
+}
+
+// Yer ve yöntem, iki dosyada da aynı adlarla yazılıdır.
+Method read_method(Values& values) {
+    Method method = kUsualMethod;
+    parse_choice(values["ikindi"], kAsr, method.asr);
+    parse_choice(values["yuksek-enlem"], kHighLatitude, method.high_latitude);
+    return method;
+}
+
+std::optional<Location> read_location(Values& values) {
+    const std::optional<double> latitude = parse_number(values["enlem"]), longitude = parse_number(values["boylam"]);
+    if (!latitude || !longitude || !(*latitude >= -90 && *latitude <= 90) ||
+        !(*longitude >= -180 && *longitude <= 180)) return {};
+    return Location{*latitude, *longitude, parse_number(values["rakim"]).value_or(0)};
+}
+
+void write_common(std::ostream& file, double latitude, double longitude, Method method) {
+    file << std::fixed << std::setprecision(6) << "enlem = " << latitude << '\n'
+         << "boylam = " << longitude << '\n'
+         << "ikindi = " << kAsr[int(method.asr)] << '\n'
+         << "yuksek-enlem = " << kHighLatitude[int(method.high_latitude)] << '\n';
+}
+
+// Yarım dosya kalmasın diye önce yanına yazıp yerine taşır.
+bool write_file(const fs::path& directory, const char* name, const std::function<void(std::ostream&)>& write) {
+    if (directory.empty()) return false;
+    std::error_code error;
+    fs::create_directories(directory, error);
+    fs::path target = directory / name, draft = target;
+    draft += ".yeni";
+    {
+        std::ofstream file(draft);
+        file.imbue(std::locale::classic());
+        write(file);
+        if (!file.flush()) return false;
+    }
+    fs::rename(draft, target, error);
+    return !error;
 }
 
 }  // namespace
@@ -77,44 +129,37 @@ fs::path config_directory(Platform platform, const Environment& environment) {
 
 std::optional<Settings> load_settings(const fs::path& directory) {
     if (directory.empty()) return {};
-    std::ifstream file(directory / kFile);
-    std::string place;
-    std::optional<double> latitude, longitude;
-    Method method = kUsualMethod;
-    for (std::string line; std::getline(file, line);) {
-        std::size_t equals = line.find('=');
-        if (line[0] == '#' || equals == std::string::npos) continue;
-        std::string name = trim(line.substr(0, equals)), value = trim(line.substr(equals + 1));
-        if (name == "yer") place = value;
-        else if (name == "enlem") latitude = parse_number(value);
-        else if (name == "boylam") longitude = parse_number(value);
-        else if (name == "ikindi") parse_choice(value, kAsr, method.asr);
-        else if (name == "yuksek-enlem") parse_choice(value, kHighLatitude, method.high_latitude);
-    }
-    if (!latitude || !longitude || !(*latitude >= -90 && *latitude <= 90) ||
-        !(*longitude >= -180 && *longitude <= 180)) return {};
-    return Settings{place, *latitude, *longitude, method};
+    Values values = read_values(directory / kFile);
+    const std::optional<Location> location = read_location(values);
+    if (!location) return {};
+    return Settings{values["yer"], location->latitude, location->longitude, read_method(values)};
 }
 
 bool save_settings(const fs::path& directory, const Settings& settings) {
-    if (directory.empty()) return false;
-    std::error_code error;
-    fs::create_directories(directory, error);
-    fs::path target = directory / kFile, draft = target;
-    draft += ".yeni";
-    {
-        std::ofstream file(draft);
-        file.imbue(std::locale::classic());
+    return write_file(directory, kFile, [&](std::ostream& file) {
         file << "# Vakit: son seçilen yer ve hesap yöntemi\n"
-             << "yer = " << settings.place << '\n'
-             << std::fixed << std::setprecision(6) << "enlem = " << settings.latitude << '\n'
-             << "boylam = " << settings.longitude << '\n'
-             << "ikindi = " << kAsr[int(settings.method.asr)] << '\n'
-             << "yuksek-enlem = " << kHighLatitude[int(settings.method.high_latitude)] << '\n';
-        if (!file.flush()) return false;
-    }
-    fs::rename(draft, target, error);
-    return !error;
+             << "yer = " << settings.place << '\n';
+        write_common(file, settings.latitude, settings.longitude, settings.method);
+    });
+}
+
+std::optional<SavedPlace> load_place(const fs::path& directory) {
+    if (directory.empty()) return {};
+    Values values = read_values(directory / kPlaceFile);
+    const std::optional<Location> location = read_location(values);
+    if (!location || values["dilim"].empty()) return {};
+    return SavedPlace{values["yer"], values["ulke"], values["dilim"], *location, read_method(values)};
+}
+
+bool save_place(const fs::path& directory, const SavedPlace& place) {
+    return write_file(directory, kPlaceFile, [&](std::ostream& file) {
+        file << "# Vakit: widget'ın yeri; uygulama yazar\n"
+             << "yer = " << place.name << '\n'
+             << "ulke = " << place.country << '\n'
+             << "dilim = " << place.zone << '\n'
+             << "rakim = " << place.location.elevation << '\n';
+        write_common(file, place.location.latitude, place.location.longitude, place.method);
+    });
 }
 
 }  // namespace vakit

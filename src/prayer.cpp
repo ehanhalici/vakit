@@ -339,4 +339,23 @@ Period period_at(const PrayerTimes& t, double time) {
     return Period::Yatsi;
 }
 
+Turn turn_at(const PrayerTimes& today, const std::optional<PrayerTimes>& yesterday,
+             const std::optional<PrayerTimes>& tomorrow, double time) {
+    int next = 0;
+    while (next < 6 && today.*kPrayerTimes[next] <= time) ++next;
+    if (next > 0) {
+        // Yatsıdan sonra sıradaki vakit yarının imsakıdır.
+        return {next - 1, next % 6, today.*kPrayerTimes[next - 1],
+                next < 6 ? today.*kPrayerTimes[next] : tomorrow ? tomorrow->imsak : NAN};
+    }
+    // Yüksek enlemde yatsı gece yarısını aşar: dünün yatsısı bugün girebilir.
+    if (yesterday && yesterday->yatsi > time) return {4, 5, yesterday->aksam, yesterday->yatsi};
+    return {5, 0, yesterday ? yesterday->yatsi : NAN, today.imsak};
+}
+
+std::array<Kerahat, 3> kerahats_of(const PrayerTimes& t) {
+    // Güneş hiç 5 dereceye çıkmıyorsa sabahınki öğleninkiyle birleşir.
+    return {{{t.gunes, t.israk < t.istiva ? t.israk : t.ogle}, {t.istiva, t.ogle}, {t.isfirar, t.aksam}}};
+}
+
 }  // namespace vakit

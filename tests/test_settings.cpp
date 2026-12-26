@@ -61,6 +61,12 @@ void test_file() {
     write(directory, "enlem = 1\nboylam = 2\n");  // yöntem ayarı olmayan eski sürümün dosyası
     read = load_settings(directory);
     check(read && read->method == kUsualMethod, "eski dosyada yöntem varsayılan olmalı");
+    const SavedPlace spot{"Gümüşkent (17 km)", "TR", "Europe/Istanbul", {38.72868, 34.38236, 1068}, {Asr::Evvel, HighLatitude::Angle}};
+    check(!load_place(directory) && save_place(directory, spot), "widget'ın yeri yazılamadı");
+    const auto same = load_place(directory);
+    check(same && same->name == spot.name && same->country == "TR" && same->zone == spot.zone && same->method == spot.method &&
+              same->location.latitude == 38.72868 && same->location.longitude == 34.38236 && same->location.elevation == 1068,
+          "widget'ın yeri okunurken değişti");
     for (const char* bad : {"", "enlem = 1\n", "enlem = 91\nboylam = 0\n", "enlem = 1\nboylam = 181\n",
                             "enlem = nan\nboylam = 0\n", "enlem = 1,5\nboylam = 0\n", "enlem = x\nboylam = 0\n"}) {
         write(directory, bad);

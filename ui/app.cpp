@@ -36,12 +36,8 @@ using namespace vakit;
 
 namespace {
 
-const char* const kHijriMonths[] = {"Muharrem", "Safer", "Rebiülevvel", "Rebiülahir",
-                                    "Cemaziyelevvel", "Cemaziyelahir", "Recep", "Şaban",
-                                    "Ramazan", "Şevval", "Zilkade", "Zilhicce"};
 const char* const kMonths[] = {"Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
                                "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"};
-const char* const kDays[] = {"Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"};
 // PhaseName sırasıyla
 const char* const kPhases[] = {"Yeni ay", "Hilal (büyüyen)", "İlk dördün", "Şişkin ay (büyüyen)",
                                "Dolunay", "Şişkin ay (küçülen)", "Son dördün", "Hilal (küçülen)"};
@@ -292,8 +288,15 @@ void select_spot(Spot next) {
     day.date = {};  // günü yeniden hesaplat
 }
 
+// Android'de ana ekrandaki widget uygulama çalışmadan hesaplar; yer listesini okumasın.
+void inform_widget() {
+    if (current_platform() != Platform::Android) return;
+    save_place(settings_folder, {spot.name, spot.country, spot.zone, spot.location, method});
+}
+
 // Yer ve yöntem, bir sonraki açılış için.
 void remember() {
+    inform_widget();
     const std::string place = spot.distance > 0 || spot.country.empty() ? "" : spot.name;
     if (!save_settings(settings_folder, {place, spot.location.latitude, spot.location.longitude, method})) {
         std::fprintf(stderr, "vakit: ayarlar kaydedilemedi: %s\n", settings_folder.string().c_str());
@@ -325,6 +328,7 @@ void restore_spot(const Places& places, const World& world) {
         }
     }
     select_spot(describe(places, world, saved->latitude, saved->longitude, place));
+    inform_widget();
 }
 
 void calculate_day(Date date) {
@@ -368,11 +372,6 @@ void calculate_phases(double time) {
         now.next[i] = next_moon_phase(time, i * 90);
         to = i > 0 ? std::min(to, now.next[i]) : now.next[i];
     }
-}
-
-// Pazartesi 0
-int weekday_of(Date date) {
-    return (int(std::floor(unix_time(date) / kDay)) % 7 + 7 + 3) % 7;  // 1.1.1970 perşembe
 }
 
 Atmosphere atmosphere() { return {standard_pressure(spot.location.elevation)}; }
@@ -813,26 +812,18 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
         return;
     }
     const PrayerTimes& times = *day.diyanet;
-    int next = 0;
-    while (next < 6 && times.*kPrayers[next].time <= selected_time) ++next;
-    // Yatsıdan sonra sıradaki vakit yarının imsakı, ama bugünün sütununda gösterilir.
-    double next_time = next < 6 ? times.*kPrayers[next].time : day.tomorrow ? day.tomorrow->imsak : NAN;
-    // Yüksek enlemde yatsı gece yarısını aşar: dünün yatsısı bugün girebilir.
-    int current = (next + 5) % 6;
-    double current_time = next > 0 ? times.*kPrayers[current].time : day.yesterday ? day.yesterday->yatsi : NAN;
-    if (next == 0 && day.yesterday && day.yesterday->yatsi > selected_time) {
-        current = 4, next = 5, current_time = day.yesterday->aksam, next_time = day.yesterday->yatsi;
-    }
+    // Yatsıdan sonraki imsak yarınındır, ama bugünün sütununda gösterilir.
+    const Turn turn = turn_at(times, day.yesterday, day.tomorrow, selected_time);
+    const int current = turn.current, next = turn.next;
+    const double current_time = turn.current_time, next_time = turn.next_time;
     // Kerahatte kalan süre; öğle ve ikindi kerahati yaklaşınca da ona kalan. Sabahınki güneşle başlar, ayrıca haber verilmez.
     std::string kerahat;
     bool in_kerahat = false;
-    const struct { double from, to; bool warn; } kerahats[] = {
-        // Güneş hiç 5 dereceye çıkmıyorsa sabahınki öğleninkiyle birleşir.
-        {times.gunes, times.israk < times.istiva ? times.israk : times.ogle, false}, {times.istiva, times.ogle, true}, {times.isfirar, times.aksam, true}};
-    for (const auto& k : kerahats) {
+    const std::array<Kerahat, 3> kerahats = kerahats_of(times);
+    for (const Kerahat& k : kerahats) {
         if (k.to <= k.from) continue;  // kutup yazında güneş hep yüksektir
         if (selected_time >= k.from && selected_time < k.to) in_kerahat = true, kerahat = "Kerahat " + duration_text(k.to - selected_time);
-        else if (k.warn && selected_time < k.from && k.from - selected_time <= kKerahatWarning) kerahat = "kerahate " + duration_text(k.from - selected_time);
+        else if (k.from != times.gunes && selected_time < k.from && k.from - selected_time <= kKerahatWarning) kerahat = "kerahate " + duration_text(k.from - selected_time);
     }
     if (text_width(fonts.small, kerahat) > width / layout.columns - 8) kerahat.erase(0, kerahat.find(' ') + 1);  // dar hücrede yalnız süre
     // Vaktin çubuğu: başından bir sonraki vakte kadar. Kerahatin yeri baştan soluk kırmızıdır, çubuk oraya

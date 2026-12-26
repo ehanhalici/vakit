@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_clock">Sıradaki vakit</string>
+    <string name="widget_clock_info">Saati büyük, kalan süre altında</string>
+    <string name="widget_countdown">Geri sayım</string>
+    <string name="widget_countdown_info">Sıradaki vakte kalan süre ve kerahat</string>
+    <string name="widget_strip">İnce şerit</string>
+    <string name="widget_strip_info">Sıradaki vakit ve kalan süre</string>
+    <string name="widget_day">Günün vakitleri</string>
+    <string name="widget_day_info">Hicri tarih, geri sayım ve altı vakit</string>
+    <string name="widget_agenda">Vakit listesi</string>
+    <string name="widget_agenda_info">Sıradaki vakit ve altı vaktin listesi</string>
+    <string name="widget_colors">Günün renkleri</string>
+    <string name="widget_colors_info">Altı vakit ve 24 saatin renkleri</string>
+    <string name="widget_row">Tek satır</string>
+    <string name="widget_row_info">Yalnız altı vakit</string>
+    <string name="widget_empty">Yer seçmek için Vakit\'i aç</string>
+    <string name="kaldi">kaldı</string>
+    <string name="kalan">kalan</string>
+    <string name="kerahat">kerahat %s</string>
+    <string name="kerahatte">şimdi kerahat %s</string>
+    <string-array name="vakitler">
+        <item>İmsak</item>
+        <item>Güneş</item>
+        <item>Öğle</item>
+        <item>İkindi</item>
+        <item>Akşam</item>
+        <item>Yatsı</item>
+    </string-array>
+    <string-array name="vakitlere">
+        <item>İmsaka</item>
+        <item>Güneşe</item>
+        <item>Öğleye</item>
+        <item>İkindiye</item>
+        <item>Akşama</item>
+        <item>Yatsıya</item>
+    </string-array>
+
+    <!-- ui/app.cpp ve ui/map.cpp'deki renkler -->
+    <color name="card">#F00B0E14</color>
+    <color name="text">#ECEAE4</color>
+    <color name="dim">#9299A6</color>
+    <color name="accent">#D6B57A</color>
+    <color name="current">#24D6B57A</color>
+    <color name="line">#1FFFFFFF</color>
+    <color name="bar">#736347</color>
+    <color name="kerahat">#F04236</color>
+    <color name="kerahat_dim">#B83A33</color>
+    <color name="night">#20252F</color>
+    <color name="sabah">#8868C4</color>
+    <color name="kusluk">#68B296</color>
+    <color name="ogle">#F0D46A</color>
+    <color name="ikindi">#E8943E</color>
+    <color name="aksam">#4A66BE</color>
+    <color name="yatsi">#6E7688</color>
+    <color name="kerahat_sabah">#DE3E3A</color>
+    <color name="kerahat_ikindi">#B22234</color>
+    <dimen name="widget_radius">22dp</dimen>
+</resources>

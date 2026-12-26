@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_card"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="14dp"
+    android:gravity="center_horizontal"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/next_target"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:autoSizeMaxTextSize="17sp"
+        android:autoSizeMinTextSize="9dp"
+        android:autoSizeStepGranularity="0.5dp"
+        android:autoSizeTextType="uniform"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/accent"
+        android:layout_weight="14"
+        android:gravity="center" />
+
+    <Chronometer
+        android:id="@+id/countdown"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:autoSizeMaxTextSize="40sp"
+        android:autoSizeMinTextSize="9dp"
+        android:autoSizeStepGranularity="0.5dp"
+        android:autoSizeTextType="uniform"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/text"
+        android:layout_weight="26"
+        android:gravity="center"
+        android:fontFamily="sans-serif-light" />
+
+    <TextView
+        android:id="@+id/next_time"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:autoSizeMaxTextSize="17sp"
+        android:autoSizeMinTextSize="9dp"
+        android:autoSizeStepGranularity="0.5dp"
+        android:autoSizeTextType="uniform"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/dim"
+        android:layout_weight="14"
+        android:gravity="center" />
+
+    <ImageView
+        android:id="@+id/bar"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:layout_marginTop="4dp" />
+
+    <TextView
+        android:id="@+id/kerahat"
+        android:layout_width="match_parent"
+        android:layout_height="16dp"
+        android:autoSizeMaxTextSize="11.5sp"
+        android:autoSizeMinTextSize="7dp"
+        android:autoSizeStepGranularity="0.5dp"
+        android:autoSizeTextType="uniform"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/kerahat"
+        android:layout_marginTop="4dp"
+        android:gravity="center" />
+</LinearLayout>

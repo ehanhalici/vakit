@@ -1,0 +1,87 @@
+// Widget'ın gösterdikleri: süren ve sıradaki vakit, geri sayımın hedefi, bir sonraki yenileme.
+#include "../src/widget.hpp"
+
+#include <cmath>
+
+#include "check.hpp"
+
+using namespace vakit;
+
+namespace {
+
+double at(Date date, int hour, int minute, double offset) { return unix_time(date) + hour * 3600 + minute * 60 - offset; }
+
+void test_day(const std::string& zones) {
+    const SavedPlace place{"Gümüşkent (17 km)", "TR", "Europe/Istanbul", {38.72868, 34.38236, 1068}};
+    const TimeZone zone(zones, place.zone);
+    const Date date{2026, 12, 26};
+    const struct {
+        int hour, minute;
+        int current, next;
+        const char *hijri, *weekday, *kerahat;
+        bool in_kerahat;
+        int refresh_hour, refresh_minute;
+    } cases[] = {
+        {0, 0, 5, 0, "17 Recep 1448", "Cumartesi", "", false, 6, 23},
+        {6, 23, 0, 1, "17 Recep 1448", "Cumartesi", "07:52 – 08:34", false, 7, 52},
+        {8, 0, 1, 2, "17 Recep 1448", "Cumartesi", "07:52 – 08:34", true, 8, 34},
+        {10, 0, 1, 2, "17 Recep 1448", "Cumartesi", "12:38 – 12:48", false, 12, 38},
+        {14, 20, 2, 3, "17 Recep 1448", "Cumartesi", "16:51 – 17:34", false, 15, 51},
+        {17, 0, 3, 4, "17 Recep 1448", "Cumartesi", "16:51 – 17:34", true, 17, 34},
+        {17, 34, 4, 5, "18 Recep 1448", "Pazar", "", false, 18, 57},
+        {22, 0, 5, 0, "18 Recep 1448", "Pazar", "", false, 24, 0},
+    };
+    for (const auto& c : cases) {
+        const double time = at(date, c.hour, c.minute, 10800);
+        const WidgetState s = widget_state(place, zone, time);
+        const char* const when = "%02d:%02d";
+        char name[16];
+        std::snprintf(name, sizeof name, when, c.hour, c.minute);
+        check(s.current == c.current && s.next == c.next, "%s: vakit %d, sıradaki %d", name, s.current, s.next);
+        check(s.hijri == c.hijri && s.weekday == c.weekday, "%s: %s %s", name, s.hijri.c_str(), s.weekday.c_str());
+        check(s.kerahat == c.kerahat && s.in_kerahat == c.in_kerahat, "%s: kerahat %s", name, s.kerahat.c_str());
+        check(std::fabs(s.refresh - at(date, c.refresh_hour, c.refresh_minute, 10800)) < 60, "%s: yenileme %.0f dk", name,
+              (s.refresh - at(date, 0, 0, 10800)) / 60);
+        check(s.next_time > time && s.clocks[3] == "15:51", "%s: sıradaki vakit geçmişte veya ikindi %s", name, s.clocks[3].c_str());
+    }
+}
+
+// Bütün yıl, her enlemde: yenileme hep ileridedir, günde birkaç kez olur ve arada hiçbir şey değişmez.
+void test_refresh(const std::string& zones) {
+    const struct { double latitude, longitude; const char *country, *zone; } places[] = {
+        {41.01, 28.95, "TR", "Europe/Istanbul"}, {52.52, 13.4, "DE", "Europe/Berlin"}, {59.9, 30.3, "RU", "Europe/Moscow"},
+        {69.65, 18.96, "NO", "Europe/Oslo"},     {85, 0, "", "Etc/GMT+0"},             {-33.87, 151.2, "AU", "Australia/Sydney"},
+        {21.4, 39.8, "SA", "Asia/Riyadh"},       {40.7, -74, "US", "America/New_York"}};
+    parallel_for(std::size(places) * 12, [&](size_t i) {
+        const auto& p = places[i / 12];
+        const SavedPlace place{"", p.country, p.zone, {p.latitude, p.longitude, 0}};
+        const TimeZone zone(zones, p.zone);
+        const double start = unix_time({2026, int(i % 12) + 1, 9}), end = start + 2 * 86400;
+        int count = 0;
+        for (double time = start; time < end;) {
+            const WidgetState s = widget_state(place, zone, time);
+            check(s.refresh > time, "%g ay %zu: yenileme ilerlemiyor", p.latitude, i % 12 + 1);
+            if (!(s.refresh > time) || ++count > 40) break;
+            check(std::isnan(s.next_time) || s.next_time >= s.refresh, "%g ay %zu: vakit yenilemeden önce giriyor", p.latitude, i % 12 + 1);
+            if (count % 4 == 0) {
+                const WidgetState late = widget_state(place, zone, s.refresh - 1);
+                check(late.current == s.current && late.next == s.next && late.hijri == s.hijri && late.kerahat == s.kerahat &&
+                          late.in_kerahat == s.in_kerahat && late.clocks == s.clocks && late.refresh == s.refresh,
+                      "%g ay %zu: yenilemeler arasında değişiyor", p.latitude, i % 12 + 1);
+            }
+            time = s.refresh;
+        }
+        check(count >= 2 && count <= 28, "%g ay %zu: iki günde %d yenileme", p.latitude, i % 12 + 1, count);
+    });
+}
+
+}  // namespace
+
+int main() {
+    std::ifstream file("data/zones.tsv", std::ios::binary);
+    std::stringstream zones;
+    zones << file.rdbuf();
+    test_day(zones.str());
+    test_refresh(zones.str());
+    return report("test_widget");
+}

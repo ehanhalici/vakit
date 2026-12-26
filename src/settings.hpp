@@ -54,4 +54,14 @@ std::optional<Settings> load_settings(const std::filesystem::path& directory);
 // taşır. Yazılamazsa false.
 bool save_settings(const std::filesystem::path& directory, const Settings& settings);
 
+// Seçilen yerin, vakitleri yer listesini okumadan hesaplamaya yeten bilgisi: <directory>/yer.conf.
+// Android widget'ı kullanır; uygulama her seçimde yazar.
+struct SavedPlace {
+    std::string name, country, zone;
+    Location location;
+    Method method = kUsualMethod;
+};
+std::optional<SavedPlace> load_place(const std::filesystem::path& directory);
+bool save_place(const std::filesystem::path& directory, const SavedPlace& place);
+
 }  // namespace vakit

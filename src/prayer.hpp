@@ -13,6 +13,7 @@
 // tests/test_diyanet.cpp ile sınanmıştır.
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -72,6 +73,24 @@ enum class Period { Sabah, GunesKerahati, Kusluk, OgleKerahati, Ogle, Ikindi, Ik
 
 // `time`, `times` gününün içinde olmalı. Gece yarısını aşan yatsı da gözetilir.
 Period period_at(const PrayerTimes& times, double time);
+
+// İmsaktan yatsıya, günün sırasıyla
+constexpr double PrayerTimes::*const kPrayerTimes[] = {&PrayerTimes::imsak,  &PrayerTimes::gunes, &PrayerTimes::ogle,
+                                                       &PrayerTimes::ikindi, &PrayerTimes::aksam, &PrayerTimes::yatsi};
+
+// O anda süren ve sıradaki vakit. Komşu gün tanımsızsa onun saati NaN'dır.
+struct Turn {
+    int current, next;  // kPrayerTimes sırası
+    double current_time, next_time;
+};
+Turn turn_at(const PrayerTimes& today, const std::optional<PrayerTimes>& yesterday,
+             const std::optional<PrayerTimes>& tomorrow, double time);
+
+// Sabah, öğle ve ikindi kerahati. O gün olmayanın sonu başından büyük değildir.
+struct Kerahat {
+    double from, to;
+};
+std::array<Kerahat, 3> kerahats_of(const PrayerTimes& times);
 
 // Bir yerin Diyanet takvimi: temkin ve takdir dahil, güneşin konumu her gün 00:00
 // UTC'de bir kez alınır ve sonuç en yakın dakikaya yuvarlanır. Yüksek enlemlerde bir

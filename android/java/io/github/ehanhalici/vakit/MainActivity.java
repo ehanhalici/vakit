@@ -1,5 +1,6 @@
 package io.github.ehanhalici.vakit;
 
+import android.content.Context;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.View;
@@ -30,6 +31,14 @@ public final class MainActivity extends GameActivity {
             return insets;
         });
         showStatusBar(getResources().getConfiguration());
+    }
+
+    /** Yer veya ayar değişmiş olabilir. */
+    @Override
+    protected void onStop() {
+        super.onStop();
+        Context context = getApplicationContext();
+        new Thread(() -> Widget.refresh(context)).start();
     }
 
     @Override

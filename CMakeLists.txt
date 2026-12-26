@@ -61,7 +61,7 @@ endif()
 
 # --- Testler: check hedefi hepsini çalıştırır ---
 add_custom_target(check)
-foreach(name settings timezone places sun moon hijri prayer diyanet)
+foreach(name settings timezone places sun moon hijri prayer diyanet widget)
   add_executable(test_${name} EXCLUDE_FROM_ALL tests/test_${name}.cpp)
   target_compile_options(test_${name} PRIVATE -Wall -Wextra)
   target_link_libraries(test_${name} PRIVATE vakit_core)

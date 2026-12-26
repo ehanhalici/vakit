@@ -36,6 +36,12 @@ struct HijriMonth {
 
 HijriMonth hijri_month(int year, int month);
 
+constexpr const char* kHijriMonths[] = {"Muharrem", "Safer", "Rebiülevvel", "Rebiülahir",
+                                        "Cemaziyelevvel", "Cemaziyelahir", "Recep", "Şaban",
+                                        "Ramazan", "Şevval", "Zilkade", "Zilhicce"};
+constexpr const char* kDays[] = {"Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"};
+int weekday_of(Date date);  // kDays sırası
+
 // Diyanet tablolarındaki gibi, miladi günün tamamına verilen tarih.
 HijriDate hijri_date(Date date);
 

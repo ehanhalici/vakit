@@ -120,6 +120,10 @@ HijriDate hijri_date(Date date) {
     return {month.year, month.month, day};
 }
 
+int weekday_of(Date date) {
+    return (int(std::floor(unix_time(date) / kDay)) % 7 + 7 + 3) % 7;  // 1.1.1970 perşembe
+}
+
 Date religious_date(double time, double utc_offset, PrayerCalendar& calendar) {
     // Yüksek enlemde akşam yerel gece yarısını aşabilir; bu yüzden önceki günden başlanır.
     double midnight = std::floor((time + utc_offset) / kDay) * kDay - kDay;
