@@ -58,9 +58,13 @@ def allow_debugger():
 class Window:
     """Programın bir kopyası ve penceresi."""
 
-    def __init__(self, program, screen, name, profiled=False):
+    def __init__(self, program, screen, name, profiled=False, first=False):
         self.name, self.history = name, collections.deque(maxlen=40)
         self.folder = tempfile.mkdtemp(prefix="vakit-play-")
+        settings = pathlib.Path(self.folder, "vakit/vakit.conf")  # ayar yoksa program yer seçimiyle açılır
+        if not first and not settings.exists():
+            settings.parent.mkdir(exist_ok=True)
+            settings.write_text("enlem = 38.72868\nboylam = 34.38236\n")
         environment = dict(os.environ, DISPLAY=screen, XDG_CONFIG_HOME=self.folder, LP_NUM_THREADS="4")  # yazılımsal çizim bütün çekirdekleri tutmasın
         if profiled:
             environment.update(LD_PRELOAD=os.environ["VAKIT_PROFILER"], CPUPROFILE=self.folder + "/cpu", CPUPROFILESIGNAL="12", CPUPROFILE_FREQUENCY="1000")
@@ -319,9 +323,20 @@ def play(window, seed, end, resize):
 
     def shape():
         for _ in range(pick([1, 4])):
-            window.window.configure(width=pick([390, 844, 1100, 1360]), height=pick([390, 844, 860]))
+            window.window.configure(width=pick([390, 844, 1100, 1360, 1920]), height=pick([390, 844, 860, 1040]))
             window.display.sync()
             time.sleep(between(0, 0.3))
+        broad()
+
+    def broad():  # imsakiyesi solda duran büyük pencere (ui/app.cpp arrange_broad)
+        width, height = pick([(1500, 820), (1920, 1040)])
+        window.window.configure(width=width, height=height)
+        window.display.sync()
+        time.sleep(0.2)
+        for _ in range(pick([2, 6])):
+            window.click(between(0, width), between(0, height))
+            time.sleep(between(0, 0.2))
+        window.drag(between(width / 2, width - 60), between(80, height / 2), between(-280, 280), between(-90, 90), 10, 0.004)
         window.window.configure(width=SIZE[0], height=SIZE[1])
         window.display.sync()
         time.sleep(0.2)
@@ -507,7 +522,7 @@ def main():
                 screens.append(os.environ["DISPLAY"])
                 continue
             reader, writer = os.pipe()
-            servers.append(subprocess.Popen(["Xvfb", "-displayfd", str(writer), "-screen", "0", "%dx%dx24" % SIZE, "-nolisten", "tcp"], pass_fds=[writer], stderr=subprocess.DEVNULL))
+            servers.append(subprocess.Popen(["Xvfb", "-displayfd", str(writer), "-screen", "0", "1920x1040x24", "-nolisten", "tcp"], pass_fds=[writer], stderr=subprocess.DEVNULL))
             os.close(writer)
             screens.append(":" + os.read(reader, 16).decode().strip())
         if not options.checked:

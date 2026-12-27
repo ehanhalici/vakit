@@ -106,6 +106,16 @@ void test_random(int game) {
     check(!camera.moving() && camera.frame().view == camera.target(), "geçiş bitmedi: %s", text(camera.frame()).c_str());
 }
 
+// İlk açılışta gidilecek yer, pencere daha yerleşmeden verilir.
+void test_early_flight() {
+    const Window w{{1360, 860}, {0, 0}, {1360, 704}, 1, 0, true};
+    Camera camera;
+    camera.fly_to(41.0138, 28.9497, 28);
+    for (int i = 0; i < 400; ++i) place(camera, w), camera.advance(1 / 60.0);
+    const View& view = camera.frame().view;
+    check(!camera.moving() && std::fabs(view.latitude - 41.0138) < 1e-9 && std::fabs(view.longitude - 28.9497) < 1e-9 && view.scale == 28, "ilk uçuş varmadı: %s", text(camera.frame()).c_str());
+}
+
 std::atomic<int> grips = 0, redraws_in = 0, redraws_out = 0;
 
 // Tekerlek ve parmaklar, altlarındaki yeri tutmalı.
@@ -211,6 +221,7 @@ int main() {
     parallel_for(2000, [](size_t i) { test_grip(int(i)); });
     const double in = double(redraws_in) / grips, out = double(redraws_out) / grips;
     check(grips > 1000 && in < 3.8 && out < 5.5, "iki parmakla sekiz kat yakınlaşırken resim ortalama %.1f, uzaklaşırken %.1f kez çizildi (%d deneme)", in, out, grips.load());
+    test_early_flight();
     test_first_wheel();
     test_copies();
     return report("test_camera");

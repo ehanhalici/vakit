@@ -6,7 +6,7 @@ Dünyanın herhangi bir yeri için Güneş'in ve Ay'ın konumunu, Diyanet'e gör
 
 ![Vakit](example.png)
 
-Haritada Güneş ve Ay o an tam tepede oldukları noktada durur; çizgiler önlerindeki 24 saatin yoludur. Yer adına basınca yer seçimi açılır; ad yazarak ya da haritaya tıklayarak yer seçilir. Yaklaştıkça il ve ilçe sınırları görünür. Gün çubuğu sürüklenerek başka bir saate, tarihe tıklanarak başka bir güne gidilir. Kaydırılan harita çift tıklayınca yeniden bütün dünyayı gösterir.
+Haritada Güneş ve Ay o an tam tepede oldukları noktada durur; çizgiler önlerindeki 24 saatin yoludur. Program ilk kez açıldığında İstanbul seçili olarak yer seçimiyle başlar; sonraki açılışlarda son seçilen yeri gösterir. Yer adına basınca yer seçimi açılır; ad yazarak ya da haritaya tıklayarak yer seçilir. Yaklaştıkça il ve ilçe sınırları görünür. Gün çubuğu sürüklenerek başka bir saate, tarihe tıklanarak başka bir güne gidilir. Kaydırılan harita çift tıklayınca yeniden bütün dünyayı gösterir.
 
 Haritanın köşesindeki **Vakitler görünümü** düğmesi, gündüz ve gece yerine her yerin o anda içinde bulunduğu vakti renklendirir; renklerin anlamı vakitlerin altındaki çubuklarda ve gün çubuğunda görünür. Kırmızı, kerahat vaktidir.
 
@@ -14,7 +14,7 @@ Haritanın köşesindeki **Vakitler görünümü** düğmesi, gündüz ve gece y
 
 Her vaktin altındaki çubuk, o vakit geçtikçe dolar. Çubuktaki kırmızı bölüm kerahattir: güneş doğduktan sonra, öğleden hemen önce ve ikindinin sonunda. Sırası gelene kadar soluktur, kerahat girince parlak kırmızı dolar. Öğleninki kısa olduğundan, seçilebilsin diye biraz geniş çizilir. Öğle ve ikindi kerahatine bir saat kala geri sayım başlar; kerahat sürerken kalan süre kırmızıyla yazılır.
 
-Yerleşim pencereye uyar: geniş ekranda bilgiler tek şeritte, dikey ekranda haritanın altında alt alta, yatay telefonda ise köşelerde ve alttaki ince şeritte durur. Telefon görünümü bilgisayarda boyut verilerek denenebilir: `./main 390x844` veya `./main 844x390`.
+Yerleşim pencereye uyar: büyük pencerede vakitler solda iri yazılı bir listede, dünya sağda durur; daha küçük geniş pencerede bilgiler tek şeritte, dikey ekranda haritanın altında alt alta, yatay telefonda ise köşelerde ve alttaki ince şeritte durur. Yazılar sistemin ekran ölçeğine göre büyür. Telefon görünümü bilgisayarda boyut verilerek denenebilir: `./main 390x844` veya `./main 844x390`.
 
 ## Yöntem
 

@@ -49,7 +49,7 @@ public:
     // sürebildiğinden arka plandadır; renkler henüz hazır değilse çizmez ve false döner.
     bool draw_periods(ImDrawList* list, double time, const vakit::Method& method);
     static ImU32 period_color(vakit::Period period);
-    void draw_labels(ImDrawList* list, ImFont* font);
+    void draw_labels(ImDrawList* list, ImFont* font, const vakit::Location& pin);  // pin: seçili yer; işareti adını örtmesin
     // Yer üstünde ilerleyen bir noktanın yolu; ileriye doğru soluklaşır.
     void draw_path(ImDrawList* list, const std::vector<vakit::Location>& path, ImU32 color) const;
 

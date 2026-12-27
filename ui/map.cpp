@@ -745,7 +745,7 @@ void MapView::find_labels(const Frame& f, ImFont* font) {
     }
 }
 
-void MapView::draw_labels(ImDrawList* list, ImFont* font) {
+void MapView::draw_labels(ImDrawList* list, ImFont* font, const Location& pin) {
     const Frame& f = camera_.frame();
     find_labels(f, font);
     for (const Place& place : labels_) {
@@ -754,7 +754,8 @@ void MapView::draw_labels(ImDrawList* list, ImFont* font) {
         const char *begin = place.name.data(), *end = begin + place.name.size();
         list->AddCircleFilled(point, 3.5f, IM_COL32(11, 14, 20, 220));
         list->AddCircleFilled(point, 2.2f, IM_COL32(204, 211, 223, 255));
-        ImVec2 text(point.x + 7, point.y - font->FontSize / 2);
+        const bool pinned = place.location.latitude == pin.latitude && place.location.longitude == pin.longitude;
+        ImVec2 text(point.x + (pinned ? 13 : 7), point.y - font->FontSize / 2);
         for (ImVec2 d : {ImVec2(-1, 0), ImVec2(1, 0), ImVec2(0, -1), ImVec2(1, 1)}) {
             list->AddText(font, font->FontSize, ImVec2(text.x + d.x, text.y + d.y), IM_COL32(8, 14, 24, 170), begin, end);
         }

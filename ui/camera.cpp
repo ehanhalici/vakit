@@ -87,7 +87,7 @@ void Camera::place(ScreenPoint origin, ScreenPoint size, ScreenPoint area_low, S
     visible_height_ = std::max(1.0, area_high.y - area_low.y);
     least_scale_ = cover ? visible_height_ / 180 : 0;
     View& view = frame_.view;
-    if (view.scale == 0) view.scale = target_.scale = size.x / 360;
+    if (view.scale == 0) view.scale = size.x / 360, target_.scale = std::max(target_.scale, view.scale);  // gidilecek yer önceden verilmiş olabilir
     // Hedefin ölçeği hemen sınırına çekilir: girdiler ona böler, sıfır kalırsa boylam sonsuz olur.
     if (whole_world_) target_ = {finite(latitude, 0), view.longitude - wrap(view.longitude), least_scale_};
     clamp(target_);

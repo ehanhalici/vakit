@@ -1,4 +1,7 @@
 // Masaüstü girişi: GLFW penceresi ve OpenGL. Arayüz ui/ içindedir.
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -59,9 +62,42 @@ std::string system_font() {
     throw std::runtime_error("sistemde Türkçe harfleri olan, okunabilir bir yazı tipi yok. DejaVu Sans veya Noto Sans kurup yeniden açın.");
 }
 
+// Sistemin ekran ölçeği: 27 inçlik 4K'da çoğu kez 1,5. Arayüz birimi (dp) bu kadar pikseldir.
+float screen_scale(GLFWwindow* window) {
+    float x = 1, y = 1;
+    glfwGetWindowContentScale(window, &x, &y);
+    return std::clamp(x, 1.0f, 4.0f);
+}
+
+// Farenin pencere birimindeki yerini dp'ye çevirecek çarpan. macOS'ta pencere birimi zaten dp'dir, X11 ve Windows'ta piksel.
+double mouse_scale(GLFWwindow* window) {
+    int width, height, across, down;
+    glfwGetWindowSize(window, &width, &height), glfwGetFramebufferSize(window, &across, &down);
+    return width > 0 && across > 0 ? double(across) / width / screen_scale(window) : 1;
+}
+
+void move_mouse(GLFWwindow* window, double x, double y) {
+    const double scale = mouse_scale(window);
+    ImGui_ImplGlfw_CursorPosCallback(window, x * scale, y * scale);
+}
+
+// ImGui, fare dışarıdayken yerini pencereden kendi okur ve ölçeği bilmez. O yüzden çıkış ona bildirilmez, imleç
+// buradan kaldırılır; düğme basılıyken dışarı taşan sürükleme sürer.
+void cross_mouse(GLFWwindow* window, int entered) {
+    if (entered) ImGui_ImplGlfw_CursorEnterCallback(window, entered);
+    else if (!ImGui::IsAnyMouseDown()) ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+}
+
 void start_imgui(GLFWwindow* window) {
     ImGui::CreateContext();
     ImGui_ImplGlfw_InitForOpenGL(window, true);
+    glfwSetCursorPosCallback(window, move_mouse);
+    glfwSetCursorEnterCallback(window, cross_mouse);
+    cross_mouse(window, true), cross_mouse(window, false);
+    if (glfwGetWindowAttrib(window, GLFW_HOVERED)) {
+        double x, y;
+        glfwGetCursorPos(window, &x, &y), move_mouse(window, x, y);
+    }
     ImGui_ImplOpenGL3_Init("#version 130");
     ImGui::GetIO().IniFilename = nullptr;
 }
@@ -70,6 +106,17 @@ void stop_imgui() {
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
+}
+
+void new_frame(GLFWwindow* window) {
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplGlfw_NewFrame();
+    int width, height;
+    glfwGetFramebufferSize(window, &width, &height);
+    ImGuiIO& io = ImGui::GetIO();
+    const float scale = screen_scale(window);
+    io.DisplaySize = ImVec2(float(width) / scale, float(height) / scale), io.DisplayFramebufferScale = ImVec2(scale, scale);
+    ImGui::NewFrame();
 }
 
 // ImGui'nin hazırladığı kareyi pencereye basar.
@@ -95,9 +142,7 @@ void show_error(GLFWwindow* window, std::string message) {
     config.SizePixels = 26;
     ImFont* const font = ImGui::GetIO().Fonts->AddFontDefault(&config);
     while (!glfwWindowShouldClose(window)) {
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
+        new_frame(window);
         const ImVec2 size = ImGui::GetIO().DisplaySize;
         ImGui::GetBackgroundDrawList()->AddText(font, font->FontSize, ImVec2(40, size.y / 3), IM_COL32(236, 234, 228, 255), ("Vakit: " + message).c_str(), nullptr, size.x - 80);
         present(window);
@@ -110,6 +155,8 @@ void run(GLFWwindow* window) {
     host.file = map_file;
     host.font = system_font();
     host.settings = vakit::config_directory();
+    host.density = screen_scale(window);
+    host.large_type = true;
     host.gl = glfwGetProcAddress;
     App app(host);
     while (!glfwWindowShouldClose(window)) {
@@ -128,9 +175,7 @@ void run(GLFWwindow* window) {
             glfwPollEvents();
         }
         app.prepare();
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui_ImplGlfw_NewFrame();
-        ImGui::NewFrame();
+        new_frame(window);
         app.frame();
         present(window);
     }
@@ -150,10 +195,12 @@ int main(int count, char** arguments) {
     setenv("__GL_MaxFramesAllowed", "1", 0);
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_RESIZABLE, !fixed);
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);  // verilen boyut dp'dir
     GLFWwindow* window = glfwCreateWindow(width, height, "Vakit", nullptr, nullptr);
     if (!window) return glfwTerminate(), 1;
-    if (!fixed) glfwSetWindowSizeLimits(window, 320, 320, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwMakeContextCurrent(window);
+    const int least = int(std::ceil(320 / mouse_scale(window)));
+    if (!fixed) glfwSetWindowSizeLimits(window, least, least, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwSwapInterval(1);
     start_imgui(window);
 

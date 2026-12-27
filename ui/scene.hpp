@@ -26,7 +26,7 @@ constexpr double kDay = 86400;
 constexpr double kMarkStep = 3 * 3600;  // yolların üstündeki saatlerin arası
 
 struct Spot {
-    vakit::Location location{38.72868, 34.38236, 1054};
+    vakit::Location location{41.0138, 28.9497, 39};  // ilk açılışta İstanbul
     std::string name, detail, zone, country;
     double distance = 0;  // adı verilen yere, km; içindeyse 0
     bool exact_elevation = false;
