@@ -50,7 +50,7 @@ benchmark-pc: main
 	nix-shell tools/shell.nix --run 'python3 tools/play.py $(ARGS)'
 
 # Gizli hataları arar: iş parçacığı yarışı, bellek, sıfıra bölme (tools/analyze.py)
-TESTS = $(addprefix test_,settings timezone places sun moon hijri prayer diyanet widget camera worker)
+TESTS = $(addprefix test_,settings timezone places sun moon hijri prayer diyanet widget camera worker scene)
 analyze: $(PC)/Makefile
 	nix-shell --run 'for c in memory thread; do (cmake -S . -B build/$$c -DVAKIT_CHECK=$$c >/dev/null && cmake --build build/$$c -j8 --target main $(TESTS)) & done; wait'
 	nix-shell tools/shell.nix --run 'python3 tools/analyze.py'
