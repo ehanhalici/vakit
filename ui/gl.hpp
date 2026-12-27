@@ -9,9 +9,11 @@
 // Bağlam kurulunca, öbürlerinden önce.
 void load_gl(GlFunction (*find)(const char* name));
 
+// Yatayda yinelenen, düşeyde kenarı uzayan doku. `mipmaps`: küçültülünce titremez, üçte bir fazla yer tutar.
 unsigned make_texture(bool mipmaps);
-// 2:1 oranında, küçültülünce titremeyen doku.
-unsigned upload_texture(const std::vector<ImU32>& pixels);
+// Dokuya 2:1 oranında bir resim koyar. Tek baytlık resimde renk yoktur: bayt saydamlıktır, renk çizerken verilir.
+void fill_texture(unsigned texture, const std::vector<ImU32>& pixels, bool mipmaps = false);
+void fill_texture(unsigned texture, const std::vector<unsigned char>& alphas);
 void delete_texture(unsigned& texture);
 
 // ImGui harfleri piksel başına 4 baytla yükler ve bellekte de iki kopya tutar; tek baytı ve ekran kartındaki yeter.

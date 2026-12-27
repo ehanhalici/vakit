@@ -5,12 +5,14 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 
 using GlFunction = void (*)();
 
 struct Host {
-    // "data/..." dosyasının içeriği; okunamazsa hata fırlatır. Başka iş parçacığından çağrılabilir.
-    std::function<std::string(const char* name)> read_file;
+    // "data/..." dosyasının belleğe eşlenmiş hâli; program boyunca geçerlidir. Açılamazsa hata fırlatır.
+    // Başka iş parçacığından çağrılabilir.
+    std::function<std::string_view(const char* name)> file;
     std::string font;                // sistemin yazı tipi dosyası; boşsa ImGui'ninki
     std::filesystem::path settings;  // ayar klasörü
     float density = 1;               // bir arayüz birimindeki (dp) piksel

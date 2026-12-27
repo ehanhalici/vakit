@@ -18,7 +18,7 @@ let
   }).androidsdk;
 in
 pkgs.mkShell rec {
-  buildInputs = [ sdk pkgs.jdk21 pkgs.gradle ];
+  buildInputs = [ sdk pkgs.jdk21 pkgs.gradle pkgs.python3 ];
   ANDROID_HOME = "${sdk}/libexec/android-sdk";
   ANDROID_NDK_ROOT = "${ANDROID_HOME}/ndk/${ndk}";
   JAVA_HOME = pkgs.jdk21.home;

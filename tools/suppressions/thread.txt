@@ -1,0 +1,3 @@
+# Ekran kartı sürücüsünün kendi iş parçacıkları; denetim bayrağıyla derlenmediği için görülemeyen kilitleri var.
+race:libgallium
+called_from_lib:libgallium

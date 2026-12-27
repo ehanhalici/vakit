@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""data/places.tsv üretir: dünyanın şehir, ilçe ve kasabaları.
+"""Dünyanın şehir, ilçe ve kasabalarını toplar: .cache/places/places.tsv. Programın okuduğu
+data/places.bin'i ondan `make data` üretir.
 
   * GeoNames cities500: nüfusu 500'den çok olan veya idari merkez olan yerler
   * GeoNames TR: Türkiye'nin bütün ilçeleri (cities500 büyükşehir ilçelerinin çoğunu atlar)
@@ -196,8 +197,7 @@ def main():
              "\t".join(f"{code}={name}" for code, name in sorted(country_names().items()) if code in used)]
     lines += [f"{r.name}\t{r.alt}\t{r.code}\t{regions[r.region]}\t{zones[r.zone]}\t{r.latitude:.4f}\t"
               f"{r.longitude:.4f}\t{r.elevation}\t{r.population}" for r in rows]
-    path = ROOT / "data/places.tsv"
-    path.parent.mkdir(exist_ok=True)
+    path = DUMP / "places.tsv"
     path.write_text("\n".join(lines) + "\n")
     print(f"{len(rows)} yer, {len(used)} ülke, {len(zones)} saat dilimi, {len(districts)} Türkiye ilçesi, "
           f"{path.stat().st_size / 1e6:.1f} MB")

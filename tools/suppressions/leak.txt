@@ -1,0 +1,5 @@
+# Süreç boyunca bir kez ayrılıp bırakılmayanlar: ekran kartı sürücüsü ve X kitaplığı
+leak:libgallium
+leak:libGLX
+leak:libX11
+leak:libdbus

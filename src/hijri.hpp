@@ -49,5 +49,7 @@ HijriDate hijri_date(Date date);
 // Diyanet'in akşam vaktinden itibaren ertesi gündür, hicri tarih hijri_date ile bulunur.
 // Akşam vaktinin tanımsız olduğu kutup günlerinde gün, yerel saatle 18:00'de değişir.
 Date religious_date(double time, double utc_offset, PrayerCalendar& calendar);
+// Miladi `date` gününün dinen bittiği an
+double religious_day_end(Date date, double utc_offset, PrayerCalendar& calendar);
 
 }  // namespace vakit

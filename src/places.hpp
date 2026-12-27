@@ -1,12 +1,14 @@
-// Dünyanın şehir, ilçe ve kasabaları (data/places.tsv), ülke sınırları ve rakım
+// Dünyanın şehir, ilçe ve kasabaları (data/places.bin), ülke sınırları ve rakım
 // (data/map.bin, data/elevation.bin), il ve ilçe sınırları (data/borders.bin).
-// Dosyaların biçimi ve kaynakları tools/ altındaki build_places.py, build_map.py ve
-// build_borders.py'dedir. Arayüzle ilgisi yoktur; dosyayı
-// okumak çağırana aittir (Android'de varlıklar dosya sisteminden okunmaz).
+// Kaynakları tools/ altındaki build_places.py, build_map.py ve build_borders.py'dedir; ilkinin
+// ve sonuncunun biçimi packed.hpp'de. Arayüzle ilgisi yoktur; dosyayı açmak çağırana aittir
+// (Android'de varlıklar dosya sisteminden okunmaz). Dosyalar kopyalanmaz: verilen bellek,
+// sınıflardan ve onların döndürdüğü yazılardan uzun yaşamalıdır.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +17,21 @@
 
 namespace vakit {
 
+namespace packed {
+struct Dot;
+struct Entry;
+}  // namespace packed
+
+// Başkasının belleğindeki dizi
+template <class T>
+struct Span {
+    const T* data = nullptr;
+    std::size_t size = 0;
+    const T* begin() const { return data; }
+    const T* end() const { return data + size; }
+    const T& operator[](std::size_t i) const { return data[i]; }
+};
+
 struct Place {
     std::string_view name;
     std::string_view other_name;  // yerel veya uluslararası adı; aynıysa boş
@@ -22,48 +39,45 @@ struct Place {
     std::string_view zone;        // IANA saat dilimi
     std::string_view country;     // ISO kodu; Kuzey Kıbrıs "XC"
     Location location;
-    int population;  // bilinmiyorsa 0
 };
 
 class Places {
 public:
-    explicit Places(std::string data);
-    Places(const Places&) = delete;  // string_view'lar data_'yı gösterir
-    Places& operator=(const Places&) = delete;
+    explicit Places(std::string_view data);
 
-    // Nüfusa göre azalan sırada.
-    const std::vector<Place>& all() const { return places_; }
+    // Yerler nüfusa göre azalan sıradadır; 0 en kalabalıktır.
+    std::size_t size() const { return entries_.size; }
+    Place at(std::size_t index) const;
+    const std::vector<std::string_view>& zones() const { return zones_; }
     std::string_view country_name(std::string_view code) const;
 
-    // En yakın yer. country verilirse yalnız o ülkede aranır; yoksa nullptr.
-    const Place* nearest(double latitude, double longitude, std::string_view country = {}) const;
+    // Kutudaki en kalabalık `limit` yer, kalabalıktan seyreğe. Kutu, `west` boylamından doğuya
+    // `width` derecedir. Çok geniş kutuda her derecenin yalnız ilk yerlerine bakılır; öbürleri nasılsa sığmaz.
+    void within(double south, double north, double west, double width, std::size_t limit, std::vector<int>& found) const;
+
+    // En yakın yer. country verilirse yalnız o ülkede aranır. `limit_km` içinde yoksa boş.
+    std::optional<Place> nearest(double latitude, double longitude, std::string_view country = {}, double limit_km = 1e9) const;
 
     // Boşlukla ayrılan her sözcük, adın veya bölgenin ya da ülkenin bir sözcüğünün
     // başı olmalıdır. Büyük-küçük harf ve aksan fark etmez: "uskudar" Üsküdar'ı bulur.
-    std::vector<const Place*> search(std::string_view text, std::size_t limit) const;
+    std::vector<Place> search(std::string_view text, std::size_t limit) const;
 
 private:
-    struct Key {
-        std::uint32_t start;         // plain_ içindeki yeri; bir sonrakinin başında biter
-        std::uint16_t other, names;  // öbür adın başı, adların sonu
+    struct Country {
+        std::string_view code, name;
+        std::string plain;  // adın sade yazılışı
     };
-
-    std::string data_;
-    std::string plain_;      // yerlerin sade yazılışı art arda: " ad öbür ad bölge ülke "
-    std::vector<Key> keys_;  // yer sayısından bir fazla
-    std::vector<Place> places_;
-    std::vector<std::pair<std::string_view, std::string_view>> countries_;
-
-    // Dengeli k-d ağacı: her aralığın ortası, birim küredeki noktaları `axis` ekseninde böler.
-    struct Node {
-        float position[3];
-        int place;
+    struct Region {
+        std::string_view name;
+        std::string plain;
     };
-    static void build(Node* first, Node* last, int axis);
-    static void search(const Node* first, const Node* last, int axis, const float* target, float& best, int& place);
-    std::vector<Node> tree_;                                        // bütün yerler
-    std::vector<Node> country_trees_;                               // ülke ülke art arda
-    std::map<std::string_view, std::pair<int, int>> country_ranges_;  // country_trees_ içindeki aralık
+    std::vector<std::string_view> zones_;
+    std::vector<Region> regions_;
+    std::vector<Country> countries_;  // koda göre sıralı
+    Span<std::int32_t> cells_;
+    Span<packed::Dot> dots_;
+    Span<packed::Entry> entries_;
+    Span<char> text_;
 };
 
 // Yer yüzeyinde iki nokta arası, km (küre).
@@ -80,27 +94,26 @@ public:
     struct Ring {
         int country;  // kLake: göl
         std::vector<Point> points;
-        std::vector<float> detail;  // bkz. Borders::Line::detail
+        std::vector<float> detail;  // noktanın atılabileceği en büyük sapma, derece; ilki ve sonuncusu hiç atılmaz
         Point low, high;            // sınırlayan kutu
     };
     static constexpr int kLake = -1;
     static constexpr int kRows = 1081, kColumns = 2160;  // rakım ızgarası, 10'
 
-    World(std::string map, std::string_view elevation);
-    World(const World&) = delete;
-    World& operator=(const World&) = delete;
+    World(std::string_view map, std::string_view elevation);
 
     const std::vector<Ring>& rings() const { return rings_; }
     // Noktanın ülkesi; açık denizde nullptr.
     const Country* country_at(double latitude, double longitude) const;
     // Metre; denizde derinlik eksi değerdir. Yaklaşık 18 km'lik ortalamadır.
     double elevation(double latitude, double longitude) const;
+    // Bir enlem boyunca, `first` boylamından başlayıp `step` derece arayla `count` rakım; tek tek sormaktan çok ucuzdur.
+    void elevations(double latitude, double first, double step, std::size_t count, float* out) const;
 
 private:
-    std::string map_;
     std::vector<Country> countries_;
     std::vector<Ring> rings_;
-    std::vector<std::int16_t> elevation_;
+    Span<std::int16_t> elevation_;
 };
 
 // Yakından bakınca çizilecek ayrıntılı sınırlar. İki alanın ortak sınırı bir kez geçer;
@@ -110,25 +123,28 @@ public:
     enum class Kind { Coast, Country, Province, District, Lake };
     static constexpr int kKinds = 5;
     static constexpr std::size_t kLongest = 128;
-    // Uzun sınırlar en çok kLongest noktalı, uç uca parçalardır; görünmeyeni atlamak ucuz olur.
+    static constexpr int kEndsOnly = 255;  // points()'e: yalnız ilk ve son nokta
+    // Dosyadaki hâliyle bir çizgi, birim 1/5000 derece. Uzun sınırlar en çok kLongest noktalı, uç uca
+    // parçalardır; görünmeyeni atlamak ucuz olur.
     struct Line {
-        const World::Point* points;
-        // Noktanın atılabileceği en büyük sapma, derece. Çizerken bir pikselden küçük
-        // ayrıntılar bununla atlanır; parçanın ilk ve son noktası hiç atlanmaz.
-        const float* detail;
-        std::size_t count;       // en az iki
-        World::Point low, high;  // sınırlayan kutu
+        std::int32_t x, y;                      // ilk noktanın boylamı ve enlemi
+        std::int16_t west, south, east, north;  // sınırlayan kutu, ilk noktadan uzaklıkları
+        std::uint32_t at : 24, count : 8;       // noktaların başladığı bayt; nokta sayısı, en az iki
+        World::Point low() const;
+        World::Point high() const;
     };
 
     explicit Borders(std::string_view data);
-    Borders(const Borders&) = delete;  // Line'lar points_ ile detail_'i gösterir
-    Borders& operator=(const Borders&) = delete;
-    const std::vector<Line>& lines(Kind kind) const { return lines_[int(kind)]; }
+    const Span<Line>& lines(Kind kind) const { return lines_[int(kind)]; }
+
+    // Çizginin noktaları; önemi `level`den az olanlar atlanır, ilki ve sonuncusu hiç atlanmaz. `out` kLongest noktalıktır.
+    std::size_t points(const Line& line, int level, World::Point* out) const;
+    // Çizerken `detail` dereceden küçük girinti çıkıntıları atlatan önem.
+    static int level(float detail);
 
 private:
-    std::vector<World::Point> points_;
-    std::vector<float> detail_;
-    std::vector<Line> lines_[kKinds];
+    Span<Line> lines_[kKinds];
+    Span<std::uint8_t> points_;
 };
 
 }  // namespace vakit

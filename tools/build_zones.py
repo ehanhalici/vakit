@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""data/zones.tsv: data/places.tsv'de geçen saat dilimlerinin UTC farkları.
+"""data/zones.tsv: data/places.bin'de geçen saat dilimlerinin UTC farkları.
 
 Telefonların kendi saat dilimi verisi yıllarca eski kalabildiği ve Windows'ta IANA verisi
 bulunmadığı için veri programla gelir; sisteminki daha yeniyse program onu kullanır. İlk satırdaki
@@ -50,8 +50,8 @@ def read_zone(path):
 def main():
     source = pathlib.Path(sys.argv[1])
     version = source.open().readline().split()[-1]
-    with (ROOT / "data/places.tsv").open(encoding="utf-8") as places:
-        names = sorted(name for name in places.readline().rstrip("\n").split("\t") if name)
+    # Dosya, ilk satırı saat dilimleri olan bir yazıyla başlar (src/packed.hpp).
+    names = sorted(filter(None, (ROOT / "data/places.bin").read_bytes()[4:].split(b"\n", 1)[0].decode().split("\t")))
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run(["zic", "-b", "slim", "-d", folder, str(source)], check=True)
         lines = [f"# IANA tz {version}; tools/build_zones.py"]

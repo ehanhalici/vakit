@@ -1,7 +1,9 @@
 // Widget'ın gösterdikleri: süren ve sıradaki vakit, geri sayımın hedefi, bir sonraki yenileme.
 #include "../src/widget.hpp"
 
+#include <array>
 #include <cmath>
+#include <cstdio>
 
 #include "check.hpp"
 
@@ -52,6 +54,7 @@ void test_refresh(const std::string& zones) {
         {41.01, 28.95, "TR", "Europe/Istanbul"}, {52.52, 13.4, "DE", "Europe/Berlin"}, {59.9, 30.3, "RU", "Europe/Moscow"},
         {69.65, 18.96, "NO", "Europe/Oslo"},     {85, 0, "", "Etc/GMT+0"},             {-33.87, 151.2, "AU", "Australia/Sydney"},
         {21.4, 39.8, "SA", "Asia/Riyadh"},       {40.7, -74, "US", "America/New_York"}};
+    std::array<int, 12> istanbul{};
     parallel_for(std::size(places) * 12, [&](size_t i) {
         const auto& p = places[i / 12];
         const SavedPlace place{"", p.country, p.zone, {p.latitude, p.longitude, 0}};
@@ -71,8 +74,12 @@ void test_refresh(const std::string& zones) {
             }
             time = s.refresh;
         }
+        if (i < 12) istanbul[i] = count;
         check(count >= 2 && count <= 28, "%g ay %zu: iki günde %d yenileme", p.latitude, i % 12 + 1, count);
     });
+    int sum = 0;
+    for (int count : istanbul) sum += count;
+    std::printf("İstanbul'da günde %.1f yenileme\n", sum / 24.0);  // tools/benchmark.py okur
 }
 
 }  // namespace

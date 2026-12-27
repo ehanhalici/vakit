@@ -12,6 +12,17 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 find_package(Threads REQUIRED)
 
+# --- Denetim derlemeleri (tools/analyze.py) ---
+# memory: taşma, boşaltılmış belleğe erişim, sızıntı, tanımsız davranış ve sıfıra bölme. thread: iş parçacığı yarışı.
+# profile: işlemcinin zamanı hangi işlevde geçiyor. Üçü de kendi klasöründe durur, ./main'e dokunmaz.
+set(VAKIT_CHECK "" CACHE STRING "memory, thread veya profile")
+set(CHECK_memory -fsanitize=address,undefined,float-divide-by-zero,float-cast-overflow)
+set(CHECK_thread -fsanitize=thread)
+if(VAKIT_CHECK)
+  add_compile_options(-g -fno-omit-frame-pointer ${CHECK_${VAKIT_CHECK}})
+  add_link_options(${CHECK_${VAKIT_CHECK}})
+endif()
+
 # --- Hesap motoru ---
 file(GLOB SOFA_SRCS CONFIGURE_DEPENDS sofa/20231011/c/src/*.c)
 list(FILTER SOFA_SRCS EXCLUDE REGEX "t_sofa_c\\.c$")
@@ -41,7 +52,7 @@ if(ANDROID)
   target_link_libraries(imgui PUBLIC GLESv3)
 endif()
 
-add_library(vakit_ui STATIC ui/app.cpp ui/gl.cpp ui/map.cpp)
+add_library(vakit_ui STATIC ui/app.cpp ui/camera.cpp ui/gl.cpp ui/map.cpp)
 target_compile_options(vakit_ui PRIVATE -Wall)
 target_link_libraries(vakit_ui PUBLIC vakit_core imgui)
 
@@ -56,19 +67,28 @@ else()
   target_compile_options(main PRIVATE -Wall)
   target_link_libraries(main PRIVATE vakit_ui ${CMAKE_DL_LIBS})
   # data/ programın yanında aranır.
-  set_target_properties(main PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})
+  if(VAKIT_CHECK)
+    file(CREATE_LINK ${CMAKE_SOURCE_DIR}/data ${CMAKE_BINARY_DIR}/data SYMBOLIC)
+  else()
+    set_target_properties(main PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})
+  endif()
 endif()
 
 # --- Testler: check hedefi hepsini çalıştırır ---
 add_custom_target(check)
-foreach(name settings timezone places sun moon hijri prayer diyanet widget)
+foreach(name settings timezone places sun moon hijri prayer diyanet widget camera worker)
   add_executable(test_${name} EXCLUDE_FROM_ALL tests/test_${name}.cpp)
   target_compile_options(test_${name} PRIVATE -Wall -Wextra)
   target_link_libraries(test_${name} PRIVATE vakit_core)
   add_custom_target(run_${name} COMMAND test_${name} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR} VERBATIM)
   add_dependencies(check run_${name})
 endforeach()
+target_sources(test_camera PRIVATE ui/camera.cpp)
 
 # src/moon_data.inc depoda durur; yalnız yeniden üretmek için (önce tools/fetch_moon_vectors.py).
 add_executable(build_moon EXCLUDE_FROM_ALL tools/build_moon.cpp)
 target_link_libraries(build_moon PRIVATE sofa)
+# data/places.bin ve data/borders.bin de öyle.
+add_executable(pack_data EXCLUDE_FROM_ALL tools/pack_data.cpp)
+target_compile_options(pack_data PRIVATE -Wall -Wextra)
+target_link_libraries(pack_data PRIVATE vakit_core)

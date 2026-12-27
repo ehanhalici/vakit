@@ -43,6 +43,7 @@ android {
         }
     }
     buildFeatures { prefab = true }
+    androidResources { noCompress += "bin" }  // belleğe eşlenebilsinler
     sourceSets["main"].apply {
         manifest.srcFile("AndroidManifest.xml")
         java.setSrcDirs(listOf("java"))

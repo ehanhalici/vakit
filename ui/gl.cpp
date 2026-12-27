@@ -31,6 +31,20 @@ void find_function(Function& function, GlFunction (*find)(const char*), const ch
     function = find ? reinterpret_cast<Function>(find(name)) : nullptr;
 }
 
+// Bağlı dokuya yalnız saydamlık yükler; rengi beyaz okunur. Eski sürücüde bu yoktur, false döner.
+bool load_alpha(const unsigned char* pixels, int width, int height) {
+#ifndef __ANDROID__
+    const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    if (!version || std::atof(version) < 3.3) return false;  // OpenGL ES 3.0'da hep vardır
+#endif
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, kR8, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, pixels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    const GLint channels[] = {GL_ONE, GL_ONE, GL_ONE, GL_RED};
+    for (int i = 0; i < 4; ++i) glTexParameteri(GL_TEXTURE_2D, kSwizzleRed + i, channels[i]);
+    return true;
+}
+
 }  // namespace
 
 void load_gl(GlFunction (*find)(const char* name)) {
@@ -46,19 +60,27 @@ unsigned make_texture(bool mipmaps) {
     GLuint texture;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mipmaps ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, mipmaps && gl.generate_mipmap ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kClampToEdge);
     return texture;
 }
 
-unsigned upload_texture(const std::vector<ImU32>& pixels) {
+void fill_texture(unsigned texture, const std::vector<ImU32>& pixels, bool mipmaps) {
     const int height = int(std::lround(std::sqrt(pixels.size() / 2.0)));
-    const unsigned texture = make_texture(gl.generate_mipmap);
+    glBindTexture(GL_TEXTURE_2D, texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2 * height, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-    if (gl.generate_mipmap) gl.generate_mipmap(GL_TEXTURE_2D);
-    return texture;
+    if (mipmaps && gl.generate_mipmap) gl.generate_mipmap(GL_TEXTURE_2D);
+}
+
+void fill_texture(unsigned texture, const std::vector<unsigned char>& alphas) {
+    const int height = int(std::lround(std::sqrt(alphas.size() / 2.0)));
+    glBindTexture(GL_TEXTURE_2D, texture);
+    if (load_alpha(alphas.data(), 2 * height, height)) return;
+    std::vector<ImU32> pixels;
+    for (unsigned char alpha : alphas) pixels.push_back(IM_COL32(255, 255, 255, alpha));
+    fill_texture(texture, pixels);
 }
 
 void delete_texture(unsigned& texture) {
@@ -69,20 +91,12 @@ void delete_texture(unsigned& texture) {
 void pack_font_texture() {
     ImGui_ImplOpenGL3_NewFrame();  // harflerin dokusu henüz yoksa kurar
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
-#ifndef __ANDROID__
-    const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    const bool swizzle = version && std::atof(version) >= 3.3;
-#else
-    const bool swizzle = true;  // OpenGL ES 3.0'da hep vardır
-#endif
-    if (swizzle && atlas->TexID) {
+    if (atlas->TexID) {
         unsigned char* pixels;
         int width, height;
         atlas->GetTexDataAsAlpha8(&pixels, &width, &height);
         glBindTexture(GL_TEXTURE_2D, GLuint(atlas->TexID));
-        glTexImage2D(GL_TEXTURE_2D, 0, kR8, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, pixels);
-        const GLint channels[] = {GL_ONE, GL_ONE, GL_ONE, GL_RED};  // beyaz; saydamlığı dokudan
-        for (int i = 0; i < 4; ++i) glTexParameteri(GL_TEXTURE_2D, kSwizzleRed + i, channels[i]);
+        load_alpha(pixels, width, height);
     }
     atlas->ClearTexData();  // bağlam kaybolursa ImGui yeniden üretir
 }

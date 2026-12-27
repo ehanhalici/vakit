@@ -2,6 +2,8 @@
 
 #include <cmath>
 #include <iterator>
+#include <map>
+#include <mutex>
 
 #include "america_coast.inc"
 #include "moon.hpp"
@@ -76,7 +78,7 @@ bool visible_in_america(double evening, double visibility) {
 }
 
 // 1 Muharrem 1'den başlayan ay sayısı -> yıl ve ay.
-HijriMonth month_at(int index) {
+HijriMonth calculate_month(int index) {
     int year = floor_divide(index, 12);
     HijriMonth month{year + 1, index - year * 12 + 1, 0, 0, {}, false};
     month.conjunction =
@@ -99,6 +101,20 @@ HijriMonth month_at(int index) {
         }
     }
     return month;
+}
+
+// Bir ayın hesabı milisaniyeler sürer; art arda günler aynı bir iki ayı ister.
+HijriMonth month_at(int index) {
+    static std::mutex mutex;
+    static std::map<int, HijriMonth> known;
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        if (const auto found = known.find(index); found != known.end()) return found->second;
+    }
+    const HijriMonth month = calculate_month(index);
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (known.size() > 100) known.clear();
+    return known[index] = month;
 }
 
 }  // namespace
@@ -124,14 +140,16 @@ int weekday_of(Date date) {
     return (int(std::floor(unix_time(date) / kDay)) % 7 + 7 + 3) % 7;  // 1.1.1970 perşembe
 }
 
+double religious_day_end(Date date, double utc_offset, PrayerCalendar& calendar) {
+    const auto prayers = calendar.times(date, utc_offset);
+    return prayers ? prayers->aksam : unix_time(date) - utc_offset + 18 * kHour;
+}
+
 Date religious_date(double time, double utc_offset, PrayerCalendar& calendar) {
     // Yüksek enlemde akşam yerel gece yarısını aşabilir; bu yüzden önceki günden başlanır.
-    double midnight = std::floor((time + utc_offset) / kDay) * kDay - kDay;
-    for (;; midnight += kDay) {
-        Date date = utc_date(midnight);
-        auto prayers = calendar.times(date, utc_offset);
-        double evening = prayers ? prayers->aksam : midnight - utc_offset + 18 * kHour;
-        if (time < evening) return date;
+    for (double midnight = std::floor((time + utc_offset) / kDay) * kDay - kDay;; midnight += kDay) {
+        const Date date = utc_date(midnight);
+        if (time < religious_day_end(date, utc_offset, calendar)) return date;
     }
 }
 

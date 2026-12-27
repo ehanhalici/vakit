@@ -1,5 +1,6 @@
 #include "../src/places.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <random>
@@ -38,7 +39,7 @@ void test_search(const Places& places) {
         auto found = places.search(c.text, 5);
         check(!found.empty(), "'%s' bulunamadı", c.text);
         if (found.empty()) continue;
-        const Place& place = *found[0];
+        const Place& place = found[0];
         std::string got = std::string(place.name) + " / " + std::string(place.region) + " / " + std::string(place.zone);
         check(place.name == c.name && place.region == c.region && place.zone == c.zone &&
                   distance_km(place.location.latitude, place.location.longitude, c.latitude, c.longitude) < 6,
@@ -52,7 +53,8 @@ void test_search(const Places& places) {
 // Türkiye'nin 81 ili ve sınama verisindeki Diyanet yerleri listede olmalı.
 void test_coverage(const Places& places) {
     std::map<std::string, int> provinces;
-    for (const Place& place : places.all()) {
+    for (size_t i = 0; i < places.size(); ++i) {
+        const Place place = places.at(i);
         if (place.country == "TR") {
             std::string region(place.region);
             ++provinces[region.substr(region.rfind(", ") == std::string::npos ? 0 : region.rfind(", ") + 2)];
@@ -65,7 +67,7 @@ void test_coverage(const Places& places) {
     int far = 0;
     auto rows = read_csv("tests/data/diyanet_places.csv");
     for (const Row& row : rows) {
-        const Place* place = places.nearest(number(row, "latitude"), number(row, "longitude"));
+        const auto place = places.nearest(number(row, "latitude"), number(row, "longitude"));
         far += distance_km(number(row, "latitude"), number(row, "longitude"), place->location.latitude,
                            place->location.longitude) > 1 || place->zone != row.at("zone");
     }
@@ -82,15 +84,42 @@ void test_nearest(const Places& places) {
         auto [latitude, east] = points[i];
         const char* country = i % 3 == 0 ? "NZ" : "";
         double best = std::numeric_limits<double>::max();
-        for (const Place& place : places.all()) {
+        for (size_t j = 0; j < places.size(); ++j) {
+            const Place place = places.at(j);
             if (*country && place.country != country) continue;
             best = std::min(best, distance_km(latitude, east, place.location.latitude, place.location.longitude));
         }
-        const Place* found = places.nearest(latitude, east, country);
+        const auto found = places.nearest(latitude, east, country);
         check(found && distance_km(latitude, east, found->location.latitude, found->location.longitude) < best + 1e-6,
               "%.2f %.2f %s: en yakın yer yanlış", latitude, east, country);
+        check(!places.nearest(latitude, east, country, best * 0.999 - 0.001) && places.nearest(latitude, east, country, best * 1.001 + 0.001),
+              "%.2f %.2f %s: uzaklık sınırı", latitude, east, country);
     });
     check(!places.nearest(0, 0, "QQ"), "olmayan ülkede yer bulundu");
+}
+
+// Karelerle bulunanlar, bütün listeyi taramakla aynı olmalı; tarih çizgisini ve kutbu aşan kutularda da.
+void test_within(const Places& places) {
+    parallel_for(400, [&](size_t i) {
+        std::uniform_real_distribution<double> latitude(-90, 90), longitude(-540, 540), size(0.01, 25);
+        std::mt19937 own(unsigned(i * 7919 + 1));
+        const double south = latitude(own), north = south + size(own), west = longitude(own), width = size(own);
+        std::vector<int> found, expected;
+        places.within(south, north, west, width, 1000000, found);
+        for (int j = 0; j < int(places.size()); ++j) {
+            const Location l = places.at(j).location;
+            const double east = l.longitude - west - 360 * std::floor((l.longitude - west) / 360);
+            if (l.latitude >= south && l.latitude <= north && east <= width) expected.push_back(j);
+        }
+        check(found == expected, "%.2f..%.2f, %.2f + %.2f: %zu yer, beklenen %zu", south, north, west, width, found.size(), expected.size());
+        const std::vector<int> all = found;
+        places.within(south, north, west, width, 10, found);
+        check(found.size() <= 10 && std::includes(all.begin(), all.end(), found.begin(), found.end()) && (all.empty() || found[0] == all[0]),
+              "%.2f..%.2f, %.2f + %.2f: en kalabalık yer eksik", south, north, west, width);
+    });
+    std::vector<int> found;
+    places.within(-90, 90, -180, 360, 4000, found);
+    check(found.size() == 4000 && found[0] == 0, "bütün dünya: %zu yer", found.size());
 }
 
 void test_world(const Places& places, const World& world) {
@@ -108,7 +137,7 @@ void test_world(const Places& places, const World& world) {
     // Harita ile yer listesi aynı ülkeyi göstermeli; kıyı ve sınır payı bırakılır.
     std::atomic<int> same = 0, different = 0;
     parallel_for(5000, [&](size_t i) {
-        const Place& place = places.all()[i];
+        const Place place = places.at(i);
         const World::Country* country = world.country_at(place.location.latitude, place.location.longitude);
         if (country) ++(country->code == place.country ? same : different);
     });
@@ -131,7 +160,9 @@ void test_borders(const World& world, const Borders& borders) {
     std::map<std::pair<float, float>, int> ends;
     for (Kind kind : {Kind::Coast, Kind::Lake}) {
         for (const Borders::Line& line : borders.lines(kind)) {
-            for (const World::Point& p : {line.points[0], line.points[line.count - 1]}) ++ends[{p.longitude, p.latitude}];
+            World::Point points[Borders::kLongest];
+            check(borders.points(line, Borders::kEndsOnly, points) == 2, "çizginin iki ucu yok");
+            for (const World::Point& p : {points[0], points[1]}) ++ends[{p.longitude, p.latitude}];
         }
     }
     for (const auto& [point, count] : ends) check(count % 2 == 0, "açık kıyı ucu %.4f %.4f", point.second, point.first);
@@ -145,10 +176,12 @@ void test_borders(const World& world, const Borders& borders) {
     parallel_for(points.size(), [&](size_t k) {
         bool land = false;
         for (const Borders::Line& line : borders.lines(Kind::Coast)) {
-            if (line.low.latitude > points[k].latitude ||
-                line.high.latitude < points[k].latitude || line.low.longitude > points[k].longitude) continue;
-            for (size_t i = 1; i < line.count; ++i) {
-                const World::Point &a = line.points[i - 1], &b = line.points[i];
+            if (line.low().latitude > points[k].latitude ||
+                line.high().latitude < points[k].latitude || line.low().longitude > points[k].longitude) continue;
+            World::Point part[Borders::kLongest];
+            const size_t count = borders.points(line, 0, part);
+            for (size_t i = 1; i < count; ++i) {
+                const World::Point &a = part[i - 1], &b = part[i];
                 if ((a.latitude > points[k].latitude) == (b.latitude > points[k].latitude)) continue;
                 land ^= points[k].longitude > a.longitude + (b.longitude - a.longitude) *
                                                   (points[k].latitude - a.latitude) / (b.latitude - a.latitude);
@@ -180,8 +213,10 @@ void test_borders(const World& world, const Borders& borders) {
         };
         bool crossed = false;
         for (const Borders::Line& line : borders.lines(c.kind)) {
-            for (size_t i = 1; i < line.count && !crossed; ++i) {
-                World::Point a = line.points[i - 1], b = line.points[i];
+            World::Point part[Borders::kLongest];
+            const size_t count = borders.points(line, 0, part);
+            for (size_t i = 1; i < count && !crossed; ++i) {
+                World::Point a = part[i - 1], b = part[i];
                 crossed = side(c.from, c.to, a) != side(c.from, c.to, b) && side(a, b, c.from) != side(a, b, c.to);
             }
         }
@@ -194,26 +229,37 @@ void test_borders(const World& world, const Borders& borders) {
     double worst = 0;
     size_t kept = 0, all = 0;
     for (const Borders::Line& line : borders.lines(Kind::Province)) {
+        World::Point points[Borders::kLongest], rough[Borders::kLongest];
+        const size_t count = borders.points(line, 0, points), few = borders.points(line, Borders::level(limit), rough);
         size_t last = 0;
-        for (size_t i = 1; i < line.count; ++i) {
-            if (line.detail[i] < limit) continue;
-            const World::Point a = line.points[last], b = line.points[i];
+        for (size_t i = 1, next = 1; i < count && next < few; ++i) {
+            if (points[i].longitude != rough[next].longitude || points[i].latitude != rough[next].latitude) continue;
+            ++next;
+            const World::Point a = points[last], b = points[i];
             double dx = double(b.longitude) - a.longitude, dy = double(b.latitude) - a.latitude;
             for (size_t j = last + 1; j < i; ++j) {
-                double x = double(line.points[j].longitude) - a.longitude, y = double(line.points[j].latitude) - a.latitude;
+                double x = double(points[j].longitude) - a.longitude, y = double(points[j].latitude) - a.latitude;
                 double t = dx || dy ? std::clamp((x * dx + y * dy) / (dx * dx + dy * dy), 0.0, 1.0) : 0;
                 worst = std::max(worst, std::hypot(x - t * dx, y - t * dy));
             }
             last = i, ++kept;
         }
-        all += line.count;
+        check(points[last].longitude == points[count - 1].longitude && points[last].latitude == points[count - 1].latitude, "sadeleşen çizgi yarıda kaldı");
+        all += count;
     }
-    // Uçlar atlanırsa parçalar birleşmez; kıyıda bu, boydan boya yanlış boyanan satır demektir.
-    int loose = 0;
+    // Kutu, noktaların tamı tamına sınırıdır; küçük kalsa görünen çizgi atlanır.
+    int outside = 0;
     for (int kind = 0; kind < Borders::kKinds; ++kind) {
-        for (const Borders::Line& line : borders.lines(Kind(kind))) loose += line.detail[0] < 360 || line.detail[line.count - 1] < 360;
+        for (const Borders::Line& line : borders.lines(Kind(kind))) {
+            World::Point points[Borders::kLongest];
+            const size_t count = borders.points(line, 0, points);
+            const World::Point low = line.low(), high = line.high();
+            for (size_t i = 0; i < count; ++i) {
+                outside += points[i].longitude < low.longitude || points[i].longitude > high.longitude || points[i].latitude < low.latitude || points[i].latitude > high.latitude;
+            }
+        }
     }
-    check(loose == 0, "%d parçanın ucu atlanabiliyor", loose);
+    check(outside == 0, "%d nokta kendi kutusunun dışında", outside);
     std::printf("  %.2f derecelik sadeleştirme: noktaların %%%.0f'i kalıyor, en büyük sapma %.4f\n", limit, 100.0 * kept / all, worst);
     check(worst < 2 * limit && kept < all / 3, "sadeleştirme");
 }
@@ -221,13 +267,15 @@ void test_borders(const World& world, const Borders& borders) {
 }  // namespace
 
 int main() {
-    Places places(read_file("data/places.tsv"));
-    World world(read_file("data/map.bin"), read_file("data/elevation.bin"));
-    std::printf("  %zu yer, %zu sınır halkası\n", places.all().size(), world.rings().size());
+    const std::string files[] = {read_file("data/places.bin"), read_file("data/map.bin"), read_file("data/elevation.bin"), read_file("data/borders.bin")};
+    const Places places(files[0]);
+    const World world(files[1], files[2]);
+    std::printf("  %zu yer, %zu sınır halkası\n", places.size(), world.rings().size());
     test_search(places);
     test_coverage(places);
     test_nearest(places);
+    test_within(places);
     test_world(places, world);
-    test_borders(world, Borders(read_file("data/borders.bin")));
+    test_borders(world, Borders(files[3]));
     return report("test_places");
 }

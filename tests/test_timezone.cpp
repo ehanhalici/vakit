@@ -5,6 +5,7 @@
 #include <ctime>
 #include <random>
 
+#include "../src/places.hpp"
 #include "../src/sun.hpp"
 #include "../src/timezone.hpp"
 #include "check.hpp"
@@ -138,10 +139,11 @@ void test_system(const std::string& zones, const std::vector<std::string>& names
 }  // namespace
 
 int main() {
-    const std::string zones = read_file("data/zones.tsv"), places = read_file("data/places.tsv");
+    const std::string zones = read_file("data/zones.tsv"), places = read_file("data/places.bin");
     test_known(zones);
     std::vector<std::string> names;
-    for (const std::string& name : split(places.substr(0, places.find('\n')), '\t')) if (!name.empty()) names.push_back(name);
+    const Places list(places);
+    for (std::string_view name : list.zones()) if (!name.empty()) names.emplace_back(name);
     check(names.size() > 300, "yer listesindeki saat dilimleri");
     for (const std::string& name : names) TimeZone(zones, name);  // hepsi bulunur ve okunur
     test_choice(zones);

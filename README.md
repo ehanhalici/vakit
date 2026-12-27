@@ -123,3 +123,41 @@ USB hata ayıklaması açık bir telefona `make android-install` kurar.
 Ana ekrana eklenebilen yedi widget vardır: ikisi sıradaki vakti, biri aynısını ince şeritte, dördü altı vakti gösterir. Yer ve ayarlar uygulamada seçilenlerdir. Widget'lar arka planda çalışmaz: görünüşleri günde on kadar kez, vakit veya kerahat değişince yenilenir, geri sayımı Android'in kendi sayacı işletir. Uyuyan telefonu uyandırmazlar.
 
 `make android-release` Google Play'e yüklenecek paketi (AAB) üretir. Paket, `android/keystore.properties` dosyasında `storeFile`, `storePassword`, `keyAlias` ve `keyPassword` yazılıysa imzalanır; bu dosya depoya girmez.
+
+### Başarım ölçümü
+
+Bağlı telefonda uygulamanın CPU, güç ve bellek kullanımını, harita kaydırırken akıcılığı ve widget'ların yükünü ölçer; sonucu aynı telefondaki önceki ölçümle karşılaştırır:
+
+```bash
+make benchmark
+```
+
+Yaklaşık 11 dakika sürer, bu sırada telefona dokunulmaz. Seçili yer ve ekran ayarları ölçümden sonra geri gelir. `make benchmark ARGS=--quick` 3 dakikalık kaba bir ölçümdür. `make benchmark ARGS=--battery` hesap yerine gerçek pil akımını ölçer: başlayınca USB kablosu çekilir, telefon ana ekrana dönünce takılır.
+
+Masaüstünün ölçümü programla dakikalarca rastgele oynar; donmayı, yutulan sürüklemeyi ve boşta süren çizimi arar, CPU, yanıt süresi ve belleği ölçer:
+
+```bash
+make benchmark-pc
+```
+
+Oyunlar görünmeyen ekranlarda geçer. `ARGS="--minutes 60"` süreyi uzatır, `ARGS=--screen` kendi ekranında ve ekran kartıyla oynar; fareyi ele geçirmez. Gerçek CPU değeri `--screen` ile ölçülendir: görünmeyen ekranda ekran kartının işini de işlemci yapar. Donma olursa hareketler, ekran görüntüsü ve programın o anda nerede olduğu `build/play/` altına yazılır.
+
+İşlemcinin zamanının hangi işe gittiği, telefonda ve masaüstünde:
+
+```bash
+make profile
+```
+
+```bash
+make profile-pc
+```
+
+Sonuçlar `benchmark/` klasörüne yazılır.
+
+### Hata denetimi
+
+İş parçacığı yarışı, bellek hatası ve sızıntı, sıfıra bölme ve tanımsız davranış; testler ve rastgele bir oyun denetim bayraklarıyla koşar, kod ayrıca durağan olarak incelenir:
+
+```bash
+make analyze
+```

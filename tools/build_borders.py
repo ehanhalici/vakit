@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""data/borders.bin üretir: kıyı, ülke, il ve ilçe sınırları.
+"""Kıyı, ülke, il ve ilçe sınırlarını çıkarır: .cache/borders/borders.raw. Programın okuduğu
+data/borders.bin'i ondan `make data` üretir.
 
 Kaynak: geoBoundaries CGAZ (CC BY 4.0). Yalnız ilçe (ADM2) çizgileri kullanılır; iki
 ilçe ayrı illerdeyse aralarındaki çizgi il, ayrı ülkelerdeyse ülke sınırıdır. Böylece
@@ -281,7 +282,7 @@ def main():
         points[kind] += n
         at += 11 + 4 * (n - 1)
         count += 1
-    (ROOT / "data/borders.bin").write_bytes(struct.pack("<I", count) + body)
+    (CACHE / "borders.raw").write_bytes(struct.pack("<I", count) + body)
     print(f"{count} çizgi, {sum(points.values())} nokta {dict(points)}, {len(body) / 1e6:.1f} MB")
 
 

@@ -271,7 +271,7 @@ TimeZone ZoneList::find(const std::string& name) const {
     if (system_ && name.rfind("Etc/GMT", 0) != 0) {
         try {
             return TimeZone::from_tzif(system_(name));
-        } catch (const std::runtime_error&) {
+        } catch (const std::runtime_error&) {  // NOLINT(bugprone-empty-catch): sistemdeki bozuksa pakettekine düşülür
         }
     }
     return TimeZone(zones_, name);

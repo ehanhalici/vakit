@@ -1,15 +1,9 @@
 #include "map.hpp"
 
 #include <algorithm>
-#include <chrono>
+#include <climits>
 #include <cmath>
 #include <thread>
-
-#ifdef __ANDROID__
-#include <GLES3/gl3.h>
-#else
-#include <GLFW/glfw3.h>  // işletim sisteminin GL başlığı
-#endif
 
 using namespace vakit;
 
@@ -20,16 +14,18 @@ constexpr int kDetailWidth = 2160;  // yakındaki kara ve su dokuları; rakım v
 constexpr int kNightWidth = 1024, kNightHeight = 512;
 constexpr int kPeriodsWidth = 1440, kPeriodsHeight = 720;  // bir piksel bir dakika, çeyrek derece
 constexpr float kPeriodsVeil = 0.62f;  // altındaki kara ve deniz seçilsin
-// Ölçekler piksel / derecedir.
-constexpr double kMaximumScale = 800;  // sınır çizgileri daha ayrıntılı değil
+// Ölçekler dp / derecedir.
 constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
 constexpr double kDetailLoadScale = 20;  // yakın harita burada yüklenir ki eşikte hazır olsun
 constexpr float kSnapPixels = 12, kDragPixels = 4;  // dp
 constexpr float kTouchSnapPixels = 20, kTouchDragPixels = 9;  // parmak titrer
 constexpr double kDetailPixels = 0.5;  // çizgilerde bundan küçük girinti çıkıntı atlanır
+constexpr ImU32 kNightColor = IM_COL32(6, 9, 16, 255);
 constexpr ImU32 kLakeColor = IM_COL32(14, 22, 32, 120);
-constexpr std::size_t kMaximumLabels = 90;
-constexpr int kExaminedLabels = 4000;
+constexpr int kMaximumLabels = 90, kExaminedLabels = 4000;  // bir ekranda yazılan ad ve bakılan yer
+constexpr double kLabelMargin = 0.35;  // adlar, durunca her yandan bu kadar taşan alan için seçilir; ekranın katı
+constexpr double kWidestLabel = 300;   // dp
+constexpr int kSlices = 12;            // uzun boyamalar bu kadar işe bölünür
 
 struct Color {
     float r, g, b;
@@ -44,7 +40,7 @@ float smooth(float low, float high, float x) {
     return x * x * (3 - 2 * x);
 }
 
-Color land_color(float elevation, float latitude) {
+Color land_color(float elevation) {
     static constexpr struct {
         float height;
         Color color;
@@ -55,9 +51,10 @@ Color land_color(float elevation, float latitude) {
         float t = std::clamp((elevation - kRamp[i - 1].height) / (kRamp[i].height - kRamp[i - 1].height), 0.0f, 1.0f);
         color = mix(color, kRamp[i].color, t);
     }
-    float snow_line = 7400 - 98 * std::fabs(latitude);
-    return mix(color, {164, 172, 182}, smooth(snow_line, snow_line + 1200, elevation));
+    return color;
 }
+
+constexpr Color kShallow = {34, 49, 64}, kDeep = {17, 26, 38};  // su; aradaki renkler derinliğe göre
 
 // Halkaların içini çift-tek kuralıyla satır satır doldurur.
 std::vector<bool> fill(const World& world, bool lakes, int width) {
@@ -92,261 +89,257 @@ std::vector<bool> fill(const World& world, bool lakes, int width) {
     return inside;
 }
 
-Color ground_color(const World& world, float latitude, float longitude) {
-    // Deniz dibi kıyıdaki karayı gölgelemesin
-    auto height = [&](double north, double east) {
-        return std::max(0.0f, float(world.elevation(std::clamp(latitude + north, -90.0, 90.0), longitude + east)));
-    };
-    Color color = land_color(height(0, 0), latitude);
-    // Kuzeybatıdan ışık
-    float east_metres = 111320 / 3.0f * std::max(0.05f, std::cos(latitude * float(kDegree)));
-    float east = (height(0, 1 / 6.0) - height(0, -1 / 6.0)) / east_metres;
-    float north = (height(1 / 6.0, 0) - height(-1 / 6.0, 0)) / (111320 / 3.0f);
-    float light = std::clamp(1 + 7 * (east - north), 0.7f, 1.25f);
-    return {color.r * light, color.g * light, color.b * light};
-}
+// Dünyayı satır satır boyar. Rakımlar satırca alınır, renkler metre metre hazırdır: bütün dünya milyonlarca
+// pikseldir, her birini baştan hesaplamak açılışı saniyelerce uzatır.
+class RowPainter {
+public:
+    RowPainter(const World& world, int width) : world_(world), width_(width), heights_(width), north_(width), south_(width) {}
 
-Color water_color(float elevation) {
-    return mix({34, 49, 64}, {17, 26, 38}, std::sqrt(std::clamp(-elevation / 6000, 0.0f, 1.0f)));
-}
+    void move_to(int row) {
+        latitude_ = 90 - (row + 0.5) * 360 / width_;
+        sample(latitude_, heights_);
+    }
+    // `out`, move_to ile gelinen satır
+    void ground(ImU32* out) {
+        static const std::vector<Color> kColors = [] {
+            std::vector<Color> colors;
+            for (int metre = 0; metre <= 9000; ++metre) colors.push_back(land_color(float(metre)));
+            return colors;
+        }();
+        // Kuzeybatıdan ışık; eğim 1/6 derece ötedeki rakımlardan
+        sample(std::min(90.0, latitude_ + 1 / 6.0), north_), sample(std::max(-90.0, latitude_ - 1 / 6.0), south_);
+        const float metres = 111320 / 3.0f, across = metres * std::max(0.05f, float(std::cos(latitude_ * kDegree)));
+        const float snow_line = float(7400 - 98 * std::fabs(latitude_));
+        const int side = width_ / 2160;
+        auto land = [](float height) { return std::max(0.0f, height); };  // deniz dibi kıyıdaki karayı gölgelemesin
+        for (int i = 0; i < width_; ++i) {
+            const float height = land(heights_[i]);
+            Color color = kColors[std::min(int(height), 9000)];
+            if (height > snow_line) color = mix(color, {164, 172, 182}, smooth(snow_line, snow_line + 1200, height));
+            const float east = (land(heights_[(i + side) % width_]) - land(heights_[(i - side + width_) % width_])) / across;
+            const float light = std::clamp(1 + 7 * (east - (land(north_[i]) - land(south_[i])) / metres), 0.7f, 1.25f);
+            out[i] = IM_COL32(int(color.r * light), int(color.g * light), int(color.b * light), 255);
+        }
+    }
+    // Suyun koyuluğu: 0 sığ, 255 altı kilometre
+    unsigned char depth(int column) const {
+        static const std::vector<unsigned char> kDepths = [] {
+            std::vector<unsigned char> depths;
+            for (int metre = 0; metre <= 6000; ++metre) depths.push_back(static_cast<unsigned char>(std::lround(255 * std::sqrt(metre / 6000.0))));
+            return depths;
+        }();
+        return kDepths[std::clamp(int(-heights_[column]), 0, 6000)];
+    }
 
-// İşi çekirdeklere dağıtır: her iş parçacığı body(ilk satır, adım) ile kendi satırlarını yapar.
+private:
+    void sample(double latitude, std::vector<float>& out) const {
+        const double step = 360.0 / width_;
+        world_.elevations(latitude, step / 2 - 180, step, out.size(), out.data());
+    }
+    const World& world_;
+    const int width_;
+    double latitude_ = 0;
+    std::vector<float> heights_, north_, south_;
+};
+
+// Satırları çekirdeklere dağıtır: her iş parçacığı body(ilk satır, son satırın ardı) ile kendi payını yapar.
 template <class Body>
-void in_parallel(Body body) {
+void in_parallel(int rows, Body body) {
     const int count = std::clamp(int(std::thread::hardware_concurrency()), 1, 16);
     std::vector<std::thread> threads;
-    for (int i = 0; i < count; ++i) threads.emplace_back(body, i, count);
+    for (int i = 0; i < count; ++i) threads.emplace_back(body, rows * i / count, rows * (i + 1) / count);
     for (std::thread& thread : threads) thread.join();
 }
 
-// Bütün dünyayı `width` x `width / 2` piksele boyar; color(piksel, enlem, boylam).
-template <class Function>
-std::vector<ImU32> paint(int width, Function color) {
-    const int height = width / 2;
-    const float step = 360.0f / width;
-    std::vector<ImU32> pixels(std::size_t(width) * height);
-    auto rows = [&](int first, int stride) {
-        for (int row = first; row < height; row += stride) {
-            for (int column = 0; column < width; ++column) {
-                std::size_t i = std::size_t(row) * width + column;
-                Color c = color(i, 90 - (row + 0.5f) * step, (column + 0.5f) * step - 180);
-                auto byte = [](float v) { return int(std::clamp(v, 0.0f, 255.0f)); };
-                pixels[i] = IM_COL32(byte(c.r), byte(c.g), byte(c.b), 255);
-            }
+// Uzun bir boyamayı işçiye dilim dilim verir: seçilen yerin hesabı gibi acil bir iş arkasında beklemez, araya girer.
+template <class Paint>
+void start_slices(Worker& worker, int rows, Paint paint) {
+    for (int i = 0; i < kSlices; ++i) {
+        const int from = rows * i / kSlices, to = rows * (i + 1) / kSlices;
+        worker.start([paint, from, to] { in_parallel(to - from, [&](int first, int last) { paint(from + first, from + last); }); });
+    }
+}
+
+ImVec2 im(ScreenPoint p) { return ImVec2(float(p.x), float(p.y)); }
+
+// Çizilen alanın sınırları; on binlerce çizginin her biri için yeniden hesaplanmaz.
+struct Reach {
+    explicit Reach(const Frame& f) : west(f.west()), east(f.east()), north(f.north()), south(f.south()), smallest(1.5 / (f.view.scale * f.density)) {}
+    // Kutu görünüyor ve noktadan büyük mü?
+    bool sees(World::Point low, World::Point high) const {
+        if (low.latitude > north || high.latitude < south) return false;
+        if (std::max(high.latitude - low.latitude, high.longitude - low.longitude) < smallest) return false;
+        return low.longitude + std::ceil((west - high.longitude) / 360) * 360 <= east;
+    }
+    double west, east, north, south, smallest;
+};
+
+void draw_line(ImDrawList* list, const Frame& f, const Reach& reach, Span<World::Point> points, World::Point low, World::Point high, ImU32 color, float width) {
+    each_copy(low.longitude, high.longitude, reach.west, reach.east, [&](double shift) {
+        for (const World::Point& p : points) {
+            // Tarih çizgisi ve kutup boyunca giden kapanış kenarları sınır değildir.
+            bool edge = std::fabs(p.longitude) > 179.99f || p.latitude < -89.9f;
+            if (edge) list->PathStroke(color, 0, width);
+            else list->PathLineTo(ImVec2(float(f.middle.x + (p.longitude + shift - f.view.longitude) * f.view.scale),
+                                         float(f.middle.y - (p.latitude - f.view.latitude) * f.view.scale)));
         }
-    };
-    in_parallel(rows);
-    return pixels;
-}
-
-double wrap(double longitude) { return std::remainder(longitude, 360.0); }
-
-}  // namespace
-
-MapView::MapView(const Places& places, const World& world, ReadBorders read_borders)
-    : places_(places), world_(world), read_borders_(std::move(read_borders)) {
-    positions_.reserve(places.all().size());
-    for (const Place& place : places.all()) positions_.emplace_back(float(place.location.longitude), float(place.location.latitude));
-}
-
-std::vector<ImU32> MapView::paint(const World& world, int width) {
-    const std::vector<bool> land = fill(world, false, width), lake = fill(world, true, width);
-    return ::paint(width, [&](std::size_t i, float latitude, float longitude) {
-        return lake[i] ? water_color(0) : land[i] ? ground_color(world, latitude, longitude)
-                                                  : water_color(float(world.elevation(latitude, longitude)));
+        list->PathStroke(color, 0, width);
     });
 }
 
+// Bütün dünyayı tutan bir doku. `shift`: sola kayması, tur
+void draw_texture(ImDrawList* list, const Frame& f, unsigned texture, double shift = 0, ImU32 tint = IM_COL32_WHITE) {
+    // Doku yatayda yinelenir, düşeyde kutup satırı uzar; bütün alan kaplanır.
+    const ImVec2 low(float((f.west() + 180) / 360 + shift), float((90 - f.north()) / 180)), high(float((f.east() + 180) / 360 + shift), float((90 - f.south()) / 180));
+    list->AddImage(ImTextureID(texture), im(f.origin), im({f.origin.x + f.size.x, f.origin.y + f.size.y}), low, high, tint);
+}
+
+}  // namespace
+
+// Vakitler yalnız enleme ve yerel güneş saatine bağlıdır. Doku bu ikisine göre günde bir kez boyanır,
+// yer döndükçe haritanın üstünde kayar.
+class MapView::PeriodPainter {
+public:
+    void start(double midnight, const Method& method) {
+        if (calendars_.empty() || !(method_ == method)) {
+            calendars_.clear(), method_ = method;
+            for (int y = 0; y < kPeriodsHeight; ++y) calendars_.emplace_back(Location{90 - (y + 0.5) * 180 / kPeriodsHeight, 0}, "", method);
+        }
+        midnight_ = midnight;
+        pixels_.assign(std::size_t(kPeriodsWidth) * kPeriodsHeight, 0);  // kutupta vaktin tanımsız olduğu satırlar saydam kalır
+    }
+    void paint(int first, int last) {
+        const Date date = utc_date(midnight_);
+        for (int y = first; y < last; ++y) {
+            const auto times = calendars_[y].times(date, 0);
+            if (!times) continue;
+            for (int x = 0; x < kPeriodsWidth; ++x) {
+                const ImU32 color = period_color(period_at(*times, midnight_ + (x + 0.5) * 86400 / kPeriodsWidth));
+                pixels_[std::size_t(y) * kPeriodsWidth + x] = (color & 0x00FFFFFF) | ImU32(kPeriodsVeil * 255) << IM_COL32_A_SHIFT;
+            }
+        }
+    }
+    std::vector<ImU32> take() { return std::move(pixels_); }
+
+private:
+    Method method_;
+    std::vector<PrayerCalendar> calendars_;  // dokunun her satırının enlemi için; mevsimleri saklarlar
+    double midnight_ = 0;
+    std::vector<ImU32> pixels_;
+};
+
+MapView::MapView(const Places& places, const World& world, const Borders& borders, Worker& worker)
+    : places_(places), world_(world), borders_(borders), worker_(worker), painter_(std::make_shared<PeriodPainter>()) {}
+MapView::~MapView() = default;
+
+std::vector<ImU32> MapView::paint(const World& world, int width) {
+    const std::vector<bool> land = fill(world, false, width), lake = fill(world, true, width);
+    std::vector<ImU32> pixels(land.size());
+    in_parallel(width / 2, [&](int first, int last) {
+        RowPainter painter(world, width);
+        for (int row = first; row < last; ++row) {
+            const std::size_t start = std::size_t(row) * width;
+            painter.move_to(row);
+            painter.ground(&pixels[start]);
+            for (int i = 0; i < width; ++i) {
+                if (land[start + i] && !lake[start + i]) continue;
+                const Color color = mix(kShallow, kDeep, lake[start + i] ? 0 : painter.depth(i) / 255.0f);
+                pixels[start + i] = IM_COL32(int(color.r), int(color.g), int(color.b), 255);
+            }
+        }
+    });
+    return pixels;
+}
+
 void MapView::upload(const std::vector<ImU32>& world) {
-    world_texture_ = upload_texture(world);
-    ground_ = water_ = 0, detail_ = {};  // gerekince yeniden yüklenir
-    layer_.forget(), layer_frame_ = {};
+    world_texture_ = make_texture(true);
+    fill_texture(world_texture_, world, true);
+    ground_ = depth_ = 0;  // gerekince yeniden yüklenir
+    canvas_.forget(), layered_ = {};
     night_ = make_texture(false), periods_ = make_texture(false);
     night_latitude_ = 1e9, periods_ready_ = false;  // yeniden boyansınlar
 }
 
 void MapView::release() {
-    layer_.release(), layer_frame_ = {};
-    if (std::max(view_.scale, target_.scale) >= kDetailLoadScale) return;  // dönünce hemen gerekecek
-    delete_texture(ground_), delete_texture(water_);
-    detail_ = {};
+    canvas_.release(), layered_ = {};
+    if (std::max(camera_.frame().view.scale, camera_.target().scale) >= kDetailLoadScale) return;  // dönünce hemen gerekecek
+    delete_texture(ground_), delete_texture(depth_);
 }
 
-// Yakınlaşılınca sınırları okur, dokuları boyar; bitene dek uzaktan görünüş büyütülür.
+// Yakınlaşılınca dokuları boyar; bitene dek uzaktan görünüş büyütülür.
 void MapView::load_detail() {
-    if (detail_loading_.valid()) {
-        if (detail_loading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        detail_ = detail_loading_.get();
-        ground_ = upload_texture(detail_.ground), water_ = upload_texture(detail_.water);
-        std::vector<ImU32>().swap(detail_.ground), std::vector<ImU32>().swap(detail_.water);
-    } else if (!detail_.borders && std::max(view_.scale, target_.scale) >= kDetailLoadScale) {
-        detail_loading_ = std::async(std::launch::async, [this] {
-            // Yakında kıyı çizgiden kesilir; kara ve su ayrı durur.
-            Detail out;
-            out.borders = read_borders_();
-            out.ground = ::paint(kDetailWidth, [&](std::size_t, float latitude, float longitude) { return ground_color(world_, latitude, longitude); });
-            out.water = ::paint(kDetailWidth, [&](std::size_t, float latitude, float longitude) {
-                return water_color(float(world_.elevation(latitude, longitude)));
-            });
-            return out;
+    if (arrived(detail_loading_)) {
+        const Detail detail = detail_loading_.get();
+        ground_ = make_texture(false), depth_ = make_texture(false);  // burada hep büyütülürler
+        fill_texture(ground_, detail.ground), fill_texture(depth_, detail.depth);
+        layered_ = {};
+    } else if (!detail_loading_.valid() && !ground_ && std::max(camera_.frame().view.scale, camera_.target().scale) >= kDetailLoadScale) {
+        const auto out = std::make_shared<Detail>();
+        out->ground.resize(std::size_t(kDetailWidth) * kDetailWidth / 2), out->depth.resize(out->ground.size());
+        start_slices(worker_, kDetailWidth / 2, [out, &world = world_](int first, int last) {
+            RowPainter painter(world, kDetailWidth);
+            for (int row = first; row < last; ++row) {
+                const std::size_t start = std::size_t(row) * kDetailWidth;
+                painter.move_to(row);
+                painter.ground(&out->ground[start]);
+                for (int i = 0; i < kDetailWidth; ++i) out->depth[start + i] = painter.depth(i);
+            }
         });
+        detail_loading_ = worker_.start([out] { return std::move(*out); });
     }
 }
 
-void MapView::show_world() { whole_world_ = true; }
-
-void MapView::fly_to(double latitude, double longitude, float pixels_per_degree) {
-    whole_world_ = false;
-    target_ = {latitude, view_.longitude + wrap(longitude - view_.longitude),
-               std::max(target_.scale, double(pixels_per_degree))};
-}
-
-void MapView::zoom(double factor) {
-    whole_world_ = false;
-    target_.scale *= factor;
-}
-
-void MapView::pinch(ImVec2 center, double ratio, ImVec2 pan) {
-    if (view_.scale == 0) return;
-    whole_world_ = false;
-    // Parmakların altındaki yer parmaklarla birlikte gider.
-    const double x = center.x - middle_.x, y = center.y - middle_.y;
-    const double longitude = view_.longitude + (x - pan.x) / view_.scale, latitude = view_.latitude - (y - pan.y) / view_.scale;
-    view_.scale *= ratio;
-    clamp(view_);
-    view_.longitude = longitude - x / view_.scale;
-    view_.latitude = latitude + y / view_.scale;
-    clamp(view_);
-    target_ = view_;
-}
-
-void MapView::clamp(View& view) const {
-    view.scale = std::clamp(view.scale, double(size_.x) / 360, kMaximumScale);
-    double edge = std::max(0.0, 90 - area_.y / 2 / view.scale);
-    view.latitude = std::clamp(view.latitude, -edge, edge);
-}
-
-ImVec2 MapView::screen(double latitude, double longitude) const {
-    return ImVec2(middle_.x + float(wrap(longitude - view_.longitude) * view_.scale),
-                  middle_.y - float((latitude - view_.latitude) * view_.scale));
-}
-
-bool MapView::moving() const {
-    double pixels = std::fabs(target_.longitude - view_.longitude) + std::fabs(target_.latitude - view_.latitude);
-    return pixels * view_.scale > 0.05 || std::fabs(target_.scale / view_.scale - 1) > 1e-4;
-}
-
-double MapView::mouse_latitude() const {
-    return std::clamp(view_.latitude - (ImGui::GetIO().MousePos.y - middle_.y) / view_.scale, -90.0, 90.0);
-}
-
-double MapView::mouse_longitude() const {
-    return wrap(view_.longitude + (ImGui::GetIO().MousePos.x - middle_.x) / view_.scale);
-}
+ImVec2 MapView::screen(double latitude, double longitude) const { return im(camera_.frame().screen(latitude, longitude)); }
 
 std::optional<MapView::Click> MapView::update(ImVec2 center_min, ImVec2 center_max, double latitude, bool cover) {
-    ImGuiIO& io = ImGui::GetIO();
-    origin_ = ImGui::GetWindowPos(), size_ = ImGui::GetWindowSize();
-    middle_ = ImVec2((center_min.x + center_max.x) / 2, (center_min.y + center_max.y) / 2);
-    area_ = ImVec2(center_max.x - center_min.x, center_max.y - center_min.y);
-    if (view_.scale == 0) view_.scale = size_.x / 360;
-    if (whole_world_) target_ = {latitude, view_.longitude - wrap(view_.longitude), 0};
-
-    density_ = std::max(1.0f, io.DisplayFramebufferScale.y);
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 origin = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+    camera_.place({origin.x, origin.y}, {size.x, size.y}, {center_min.x, center_min.y}, {center_max.x, center_max.y}, io.DisplayFramebufferScale.y, latitude, cover);
     const bool touch = io.MouseSource == ImGuiMouseSource_TouchScreen;
     const float drag = touch ? kTouchDragPixels : kDragPixels, snap = touch ? kTouchSnapPixels : kSnapPixels;
 
-    ImGui::SetCursorScreenPos(origin_);
-    ImGui::InvisibleButton("harita", size_);
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::InvisibleButton("harita", size);
     hovered_ = ImGui::IsItemHovered();
     std::optional<Click> click;
-    if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, drag)) {
-        whole_world_ = false;
-        view_.longitude -= io.MouseDelta.x / view_.scale;
-        view_.latitude += io.MouseDelta.y / view_.scale;
-        clamp(view_);
-        target_ = view_;
-    }
-    if (ImGui::IsItemDeactivated() && hovered_ &&
-        io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < drag * drag) {
-        click = Click{mouse_latitude(), mouse_longitude(), nullptr};
-        float best = snap * snap;
-        for (const Label& label : labels_) {
-            float dx = label.point.x - io.MousePos.x, dy = label.point.y - io.MousePos.y;
-            if (dx * dx + dy * dy < best) best = dx * dx + dy * dy, click->place = label.place;
+    // Hızlı bir çekişte hareketin sonu, bazen de tamamı, düğmenin bırakıldığı kareye düşer.
+    const ImVec2 pressed = io.MouseClickedPos[ImGuiMouseButton_Left];
+    const bool released = ImGui::IsItemDeactivated() && ImGui::IsMousePosValid();
+    const bool dragged = released && (io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] >= drag * drag ||
+                                      std::hypot(io.MousePos.x - pressed.x, io.MousePos.y - pressed.y) >= drag);
+    if (dragged || (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, drag))) camera_.drag(io.MouseDelta.x, io.MouseDelta.y);
+    if (released && !dragged && hovered_) {
+        click = Click{mouse_latitude(), mouse_longitude(), {}};
+        float best = snap;
+        for (const Place& place : labels_) {
+            const ImVec2 point = screen(place.location.latitude, place.location.longitude);
+            const float distance = std::hypot(point.x - io.MousePos.x, point.y - io.MousePos.y);
+            if (distance < best) best = distance, click->place = place;
         }
     }
-    if (hovered_ && io.MouseWheel != 0) {
-        // İmlecin altındaki yer sabit kalır.
-        whole_world_ = false;
-        double x = (io.MousePos.x - middle_.x), y = (io.MousePos.y - middle_.y);
-        double longitude = target_.longitude + x / target_.scale, latitude = target_.latitude - y / target_.scale;
-        target_.scale *= std::pow(1.25, io.MouseWheel);
-        clamp(target_);
-        target_.longitude = longitude - x / target_.scale;
-        target_.latitude = latitude + y / target_.scale;
-    }
-    if (cover) target_.scale = std::max(target_.scale, double(area_.y) / 180);
-    clamp(target_);
-
-    double t = 1 - std::exp(-12.0 * std::min(io.DeltaTime, 0.1f));
-    double ratio = target_.scale / view_.scale;
-    view_.scale *= std::pow(ratio, t);
-    // Merkez, ölçekle birlikte ilerler ki yakınlaşırken imlecin altı kaymasın.
-    double s = std::fabs(ratio - 1) > 1e-4 ? (1 / view_.scale - ratio / target_.scale) / (1 / target_.scale - ratio / target_.scale) : t;
-    view_.longitude += (target_.longitude - view_.longitude) * s;
-    view_.latitude += (target_.latitude - view_.latitude) * s;
-    clamp(view_);
-    if (!moving()) view_ = target_;
+    if (hovered_ && io.MouseWheel != 0) camera_.wheel({io.MousePos.x, io.MousePos.y}, io.MouseWheel);
+    camera_.advance(io.DeltaTime);
     return click;
 }
 
-// `shift`: dokunun sola kayması, tur
-void MapView::draw_texture(ImDrawList* list, unsigned texture, double shift) const {
-    // Doku yatayda yinelenir, düşeyde kutup satırı uzar; bütün pencere kaplanır.
-    auto u = [&](float x) { return float((view_.longitude + (x - middle_.x) / view_.scale + 180) / 360 + shift); };
-    auto v = [&](float y) { return float((90 - view_.latitude + (y - middle_.y) / view_.scale) / 180); };
-    ImVec2 end(origin_.x + size_.x, origin_.y + size_.y);
-    list->AddImage(ImTextureID(texture), origin_, end, ImVec2(u(origin_.x), v(origin_.y)), ImVec2(u(end.x), v(end.y)));
-}
-
-void MapView::draw_line(ImDrawList* list, const Borders::Line& line, ImU32 color, float width) const {
-    const World::Point &low = line.low, &high = line.high;
-    if (low.latitude > north_ || high.latitude < south_) return;
-    const double west = west_, east = east_;
-    if (std::max(high.latitude - low.latitude, high.longitude - low.longitude) * view_.scale * density_ < 1.5) return;
-    const float detail = float(kDetailPixels / view_.scale);  // çizginin kalınlığına göre; daha incesi diken diken olur
-    for (double shift = std::ceil((west - high.longitude) / 360) * 360; low.longitude + shift <= east; shift += 360) {
-        for (std::size_t i = 0; i < line.count; ++i) {
-            if (line.detail[i] < detail) continue;
-            const World::Point& p = line.points[i];
-            // Tarih çizgisi ve kutup boyunca giden kapanış kenarları sınır değildir.
-            bool edge = std::fabs(p.longitude) > 179.99f || p.latitude < -89.9f;
-            if (edge) list->PathStroke(color, 0, width);
-            else list->PathLineTo(ImVec2(middle_.x + float((p.longitude + shift - view_.longitude) * view_.scale),
-                                         middle_.y - float((p.latitude - view_.latitude) * view_.scale)));
-        }
-        list->PathStroke(color, 0, width);
-    }
-}
-
 // Çizgilerin, her piksel satırını kestiği boylamlar; soldan sağa, çift sayıda.
-void MapView::cut_rows(Borders::Kind kind, std::vector<std::vector<float>>& rows) const {
-    const int height = int(size_.y * density_);  // ekranın pikselleri
-    const double pixels = view_.scale * density_;  // derece başına
-    const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;  // en üst satır
-    const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale, east = west + size_.x / view_.scale;
+void MapView::cut_rows(const Frame& f, Borders::Kind kind, std::vector<std::vector<float>>& rows) const {
+    const int height = int(f.size.y * f.density);  // ekranın pikselleri
+    const double pixels = f.view.scale * f.density;  // derece başına
+    const double north = f.north(), west = f.west(), east = f.east();  // north: en üst satır
     // Ekranın solunda kalan çizgilerin yeri değil, yalnız tek mi çift mi kestiği önemlidir;
     // sağda kalanlar hiç önemli değildir. Tarih çizgisi görünüyorsa hepsi gerekir.
     const bool whole = west < -180 || east > 180;
-    const float detail = float(kDetailPixels / pixels);  // çizilen kıyıyla aynı noktalar
+    const int level = Borders::level(float(kDetailPixels / pixels));
+    World::Point points[Borders::kLongest];
     rows.resize(height);  // bellek kareler arasında yeniden kullanılır
     for (auto& row : rows) row.clear();
     std::vector<char> inside(height, 0);
-    for (const Borders::Line& line : detail_.borders->lines(kind)) {
-        if (line.low.latitude > north || line.high.latitude < north - height / pixels) continue;
-        if (!whole && line.low.longitude > east) continue;
-        const bool left = !whole && line.high.longitude < west;
+    for (const Borders::Line& line : borders_.lines(kind)) {
+        const World::Point low = line.low(), high = line.high();
+        if (low.latitude > north || high.latitude < north - height / pixels) continue;
+        if (!whole && low.longitude > east) continue;
+        const bool left = !whole && high.longitude < west;
         auto cut = [&](const World::Point* a, const World::Point* b) {
             if (a->latitude < b->latitude) std::swap(a, b);
             int first = int(std::max(0.0, std::ceil((north - a->latitude) * pixels - 0.5)));
@@ -360,16 +353,9 @@ void MapView::cut_rows(Borders::Kind kind, std::vector<std::vector<float>>& rows
             double longitude = a->longitude + step * ((a->latitude - north) * pixels + first + 0.5);
             for (int row = first; row < last; ++row, longitude += step) rows[row].push_back(float(longitude));
         };
-        if (left) {  // yalnız iki uç yeter: aradaki gidiş dönüşler birbirini götürür
-            cut(&line.points[0], &line.points[line.count - 1]);
-            continue;
-        }
-        const World::Point* previous = line.points;
-        for (std::size_t i = 1; i < line.count; ++i) {
-            if (line.detail[i] < detail) continue;
-            cut(previous, &line.points[i]);
-            previous = &line.points[i];
-        }
+        // Soldakinin yalnız iki ucu yeter: aradaki gidiş dönüşler birbirini götürür.
+        const std::size_t count = borders_.points(line, left ? Borders::kEndsOnly : level, points);
+        for (std::size_t i = 1; i < count; ++i) cut(&points[i - 1], &points[i]);
     }
     for (int row = 0; row < height; ++row) {
         if (inside[row]) rows[row].push_back(-1000);
@@ -379,28 +365,26 @@ void MapView::cut_rows(Borders::Kind kind, std::vector<std::vector<float>>& rows
 }
 
 // Kıyı çizgilerinin içini ekranın piksel satırlarıyla doldurur; göller dışarıda kalır.
-void MapView::draw_ground(ImDrawList* list) {
-    cut_rows(Borders::Kind::Coast, coast_cuts_);
-    cut_rows(Borders::Kind::Lake, lake_cuts_);
-    const double north = view_.latitude + (middle_.y - origin_.y) / view_.scale;
-    const double west = view_.longitude - (middle_.x - origin_.x) / view_.scale, east = west + size_.x / view_.scale;
+void MapView::draw_ground(ImDrawList* list, const Frame& f) {
+    cut_rows(f, Borders::Kind::Coast, coast_cuts_);
+    cut_rows(f, Borders::Kind::Lake, lake_cuts_);
+    const double north = f.north(), west = f.west(), east = f.east(), line = 1 / f.density;  // line: bir ekran satırı, dp
     const bool whole = west < -180 || east > 180;
     list->PushTextureID(ImTextureID(ground_));
-    const float line = float(1 / density_);  // bir ekran satırı, dp
     for (int row = 0; row < int(coast_cuts_.size()); ++row) {
         const std::vector<float>&coast = coast_cuts_[row], &lakes = lake_cuts_[row];
-        const float v = float((90 - north + (row + 0.5) * line / view_.scale) / 180), y = origin_.y + row * line;
+        const float v = float((90 - north + (row + 0.5) * line / f.view.scale) / 180), y = float(f.origin.y + row * line);
         auto draw = [&](double left, double right) {
             left = std::max(left, west), right = std::min(right, east);
             if (left >= right) return;
             list->PrimReserve(6, 4);
-            list->PrimRectUV(ImVec2(origin_.x + float((left - west) * view_.scale), y),
-                             ImVec2(origin_.x + float((right - west) * view_.scale), y + line),
+            list->PrimRectUV(ImVec2(float(f.origin.x + (left - west) * f.view.scale), y),
+                             ImVec2(float(f.origin.x + (right - west) * f.view.scale), float(y + line)),
                              ImVec2(float((left + 180) / 360), v), ImVec2(float((right + 180) / 360), v), IM_COL32_WHITE);
         };
         auto span = [&](double from, double to) {
             if (!whole) return draw(from, to);
-            for (double shift = std::ceil((west - to) / 360) * 360; from + shift <= east; shift += 360) draw(from + shift, to + shift);
+            each_copy(from, to, west, east, [&](double shift) { draw(from + shift, to + shift); });
         };
         for (std::size_t i = 0; i + 1 < coast.size(); i += 2) {
             float from = coast[i];
@@ -416,75 +400,64 @@ void MapView::draw_ground(ImDrawList* list) {
     list->PopTextureID();
 }
 
-bool MapView::Frame::same_place(const Frame& o) const {
-    auto same = [](ImVec2 a, ImVec2 b) { return a.x == b.x && a.y == b.y; };
-    return view.scale == o.view.scale && same(origin, o.origin) && same(size, o.size) && same(middle, o.middle) &&
-           same(area, o.area) && density == o.density && detailed == o.detailed;
-}
-
-// Katmanı bu kareye hazırlar; saklamaya değmiyorsa (yakınlaşılıyorsa) veya olmuyorsa false.
-bool MapView::update_layer(const Frame& frame) {
-    const bool usable = layer_.texture() && layer_frame_.same_place(frame);
-    if (usable && layer_frame_.view == frame.view) return true;
-    const float bottom = middle_.y + area_.y / 2;  // altını panel örter
-    if (usable && !(last_frame_.view == frame.view)) {  // kayıyor: katman görünen yeri örttükçe yeter
-        const float x = layer_low_.x + float((layer_frame_.view.longitude - view_.longitude) * view_.scale);
-        const float y = layer_low_.y + float((view_.latitude - layer_frame_.view.latitude) * view_.scale);
-        if (x <= origin_.x && y <= origin_.y && x + layer_size_.x >= origin_.x + size_.x && y + layer_size_.y >= bottom) return true;
-    }
-    if (!last_frame_.same_place(frame)) return false;
-    const float density = float(density_);
-    const int width = int(std::ceil(size_.x * density)), height = int(std::ceil((bottom - origin_.y) * density));
-    const int side = std::min(width / 2, 512), above = std::min(height / 4, 256);
-    // Bütün çizim işlevleri görünen yeri bu ikisinden bilir; katman çizilirken geniş tutulur.
-    const ImVec2 origin = origin_, size = size_;
-    origin_ = layer_low_ = ImVec2(origin.x - side / density, origin.y - above / density);
-    size_ = layer_size_ = ImVec2((width + 2 * side) / density, (height + 2 * above) / density);
-    if (!layer_list_) layer_list_ = std::make_unique<ImDrawList>(ImGui::GetDrawListSharedData());
-    ImDrawList* list = layer_list_.get();
+// Saklanan resmi bu kareye hazırlar; olmuyorsa (pencere büyürken, yüzey kurulamayınca) false. Görünüm değişirken
+// eldeki resim kaydırılır, büyütülür; ancak yetmeyince yeniden çizilir. Durunca hep keskin olanı görünür.
+bool MapView::update_layer(const Frame& shown) {
+    if (canvas_.texture() && layered_.same_place(shown) && !camera_.needs_layer(layer_)) return true;
+    if (!last_.same_place(shown)) return false;
+    layer_ = camera_.new_layer();
+    if (!canvas_list_) canvas_list_ = std::make_unique<ImDrawList>(ImGui::GetDrawListSharedData());
+    ImDrawList* list = canvas_list_.get();
     list->_ResetForNewFrame();
     list->PushTextureID(ImGui::GetIO().Fonts->TexID);
-    list->PushClipRect(origin_, ImVec2(origin_.x + size_.x, origin_.y + size_.y));
-    paint_land(list);
+    list->PushClipRect(im(layer_.origin), im({layer_.origin.x + layer_.size.x, layer_.origin.y + layer_.size.y}));
+    paint_land(list, layer_);
     list->PopClipRect();
     list->PopTextureID();
-    origin_ = origin, size_ = size;
-    const bool done = layer_.render(list, layer_low_, width + 2 * side, height + 2 * above, density);
-    layer_frame_ = done ? frame : Frame{};
-    layer_list_->_ClearFreeMemory();
+    const bool done = canvas_.render(list, im(layer_.origin), int(std::lround(layer_.size.x * layer_.density)), int(std::lround(layer_.size.y * layer_.density)), float(layer_.density));
+    layered_ = done ? shown : Frame{};
+    list->_ClearFreeMemory();
     return done;
 }
 
 void MapView::draw_land(ImDrawList* list) {
+    // Arka planda bitenler, artık gösterilmeseler de alınır; yoksa painting() hep doğru kalır, çizim hiç durmaz.
     load_detail();
-    const Frame frame = {view_, origin_, size_, middle_, area_, density_, detail_.borders != nullptr};
-    if (update_layer(frame)) {
-        const ImVec2 low(layer_low_.x + float((layer_frame_.view.longitude - view_.longitude) * view_.scale),
-                         layer_low_.y + float((view_.latitude - layer_frame_.view.latitude) * view_.scale));
+    load_periods();
+    const Frame& shown = camera_.frame();
+    if (update_layer(shown)) {
+        const Box box = placed(layer_, shown);
         // Çizim yüzeyinde satırlar alttan yukarı durur.
-        list->AddImage(ImTextureID(layer_.texture()), low, ImVec2(low.x + layer_size_.x, low.y + layer_size_.y), ImVec2(0, 1), ImVec2(1, 0));
+        list->AddImage(ImTextureID(canvas_.texture()), im({box.left, box.top}), im({box.right, box.bottom}), ImVec2(0, 1), ImVec2(1, 0));
     } else {
-        paint_land(list);
+        paint_land(list, shown);
     }
-    last_frame_ = frame;
+    last_ = shown;
 }
 
-void MapView::paint_land(ImDrawList* list) {
-    // Görünen aralık; on binlerce çizginin her biri için yeniden hesaplanmaz.
-    west_ = view_.longitude - (middle_.x - origin_.x) / view_.scale, east_ = west_ + size_.x / view_.scale;
-    north_ = view_.latitude + (middle_.y - origin_.y) / view_.scale, south_ = north_ - size_.y / view_.scale;
-    const bool close = view_.scale > kProvinceScale && detail_.borders;
-    draw_texture(list, close ? water_ : world_texture_);
+void MapView::paint_land(ImDrawList* list, const Frame& f) {
+    const Reach reach(f);
+    const double scale = f.view.scale;
+    const bool close = scale > kProvinceScale && ground_;
+    const float detail = float(kDetailPixels / scale);  // çizginin kalınlığına göre; daha incesi diken diken olur
     if (!close) {
+        draw_texture(list, f, world_texture_);
+        std::vector<World::Point> kept;
         for (const World::Ring& ring : world_.rings()) {
-            ImU32 color = ring.country == World::kLake ? kLakeColor : IM_COL32(16, 24, 34, view_.scale > 12 ? 170 : 120);
-            draw_line(list, {ring.points.data(), ring.detail.data(), ring.points.size(), ring.low, ring.high}, color, 1);
+            if (!reach.sees(ring.low, ring.high)) continue;
+            kept.clear();
+            for (std::size_t i = 0; i < ring.points.size(); ++i) if (ring.detail[i] >= detail) kept.push_back(ring.points[i]);
+            ImU32 color = ring.country == World::kLake ? kLakeColor : IM_COL32(16, 24, 34, scale > 12 ? 170 : 120);
+            draw_line(list, f, reach, {kept.data(), kept.size()}, ring.low, ring.high, color, 1);
         }
         return;
     }
-    draw_ground(list);
+    const auto solid = [](Color c) { return IM_COL32(int(c.r), int(c.g), int(c.b), 255); };
+    list->AddRectFilled(im(f.origin), im({f.origin.x + f.size.x, f.origin.y + f.size.y}), solid(kShallow));
+    draw_texture(list, f, depth_, 0, solid(kDeep));
+    draw_ground(list, f);
     // Çizgiler eşiği geçince birden değil, yakınlaştıkça belirir. Önemli olan üstte kalır.
-    auto alpha = [&](double start, int full) { return int(full * smooth(float(start), float(start * 1.5), float(view_.scale))); };
+    auto alpha = [&](double start, int full) { return int(full * smooth(float(start), float(start * 1.5), float(scale))); };
     const struct {
         Borders::Kind kind;
         ImU32 color;
@@ -494,9 +467,14 @@ void MapView::paint_land(ImDrawList* list) {
                   {Borders::Kind::Province, IM_COL32(12, 18, 28, alpha(kProvinceScale, 160)), 2},
                   {Borders::Kind::Coast, IM_COL32(16, 24, 34, 200), 1},
                   {Borders::Kind::Country, IM_COL32(12, 16, 24, 230), 3}};
+    const int level = Borders::level(detail);
+    World::Point points[Borders::kLongest];
     for (const auto& layer : layers) {
         if (!(layer.color >> IM_COL32_A_SHIFT)) continue;
-        for (const Borders::Line& line : detail_.borders->lines(layer.kind)) draw_line(list, line, layer.color, layer.width);
+        for (const Borders::Line& line : borders_.lines(layer.kind)) {
+            const World::Point low = line.low(), high = line.high();
+            if (reach.sees(low, high)) draw_line(list, f, reach, {points, borders_.points(line, level, points)}, low, high, layer.color, layer.width);
+        }
     }
 }
 
@@ -504,7 +482,7 @@ void MapView::draw_night(ImDrawList* list, const Location& sun) {
     // Doku Güneş'in boylamına göredir; yer döndükçe kaydırılır, ancak mevsimle yeniden boyanır.
     if (std::fabs(sun.latitude - night_latitude_) > 0.02) {
         night_latitude_ = sun.latitude;
-        std::vector<ImU32> pixels(kNightWidth * kNightHeight);
+        std::vector<unsigned char> alphas(kNightWidth * kNightHeight);
         std::vector<float> hour(kNightWidth);
         for (int x = 0; x < kNightWidth; ++x) {
             hour[x] = float(std::cos(((x + 0.5) * 360 / kNightWidth - 180) * kDegree));
@@ -518,27 +496,31 @@ void MapView::draw_night(ImDrawList* list, const Location& sun) {
                 // Güneşin yüksekliğinin sinüsü: batışta hafif, -18 derecede tam karanlık.
                 float t = (day - (a + b * hour[x])) / (day - dark);
                 float alpha = t <= 0 ? 0 : 0.24f + 0.36f * std::min(t, 1.0f);
-                pixels[y * kNightWidth + x] = IM_COL32(6, 9, 16, int(alpha * 255));
+                alphas[y * kNightWidth + x] = static_cast<unsigned char>(alpha * 255);
             }
         }
-        glBindTexture(GL_TEXTURE_2D, night_);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kNightWidth, kNightHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        fill_texture(night_, alphas);
     }
-    draw_texture(list, night_, -sun.longitude / 360);
+    const Frame& f = camera_.frame();
+    draw_texture(list, f, night_, -sun.longitude / 360, kNightColor);
 
     // Güneşin doğduğu ve battığı çizgi: tepe noktasından 90°50' uzaktaki çember.
-    std::vector<Location> circle;
-    const double radius = (90 - kStandardHorizon) * kDegree, phi = sun.latitude * kDegree;
-    for (int i = 0; i <= 360; ++i) {
-        double bearing = i * kDegree;
-        double latitude = std::asin(std::sin(phi) * std::cos(radius) + std::cos(phi) * std::sin(radius) * std::cos(bearing));
-        double longitude = std::atan2(std::sin(bearing) * std::sin(radius) * std::cos(phi),
-                                      std::cos(radius) - std::sin(phi) * std::sin(latitude));
-        circle.push_back({latitude / kDegree, sun.longitude + longitude / kDegree});
+    if (horizon_.empty() || horizon_sun_.latitude != sun.latitude || horizon_sun_.longitude != sun.longitude) {
+        horizon_sun_ = sun, horizon_.clear();
+        const double radius = (90 - kStandardHorizon) * kDegree, phi = sun.latitude * kDegree;
+        for (int i = 0; i <= 360; ++i) {
+            double bearing = i * kDegree;
+            double latitude = std::asin(std::sin(phi) * std::cos(radius) + std::cos(phi) * std::sin(radius) * std::cos(bearing));
+            double longitude = std::atan2(std::sin(bearing) * std::sin(radius) * std::cos(phi),
+                                          std::cos(radius) - std::sin(phi) * std::sin(latitude));
+            horizon_.push_back({latitude / kDegree, sun.longitude + longitude / kDegree});
+        }
     }
-    for (std::size_t i = 1; i < circle.size(); ++i) {
-        ImVec2 a = screen(circle[i - 1].latitude, circle[i - 1].longitude), b = screen(circle[i].latitude, circle[i].longitude);
-        if (std::fabs(a.x - b.x) < 180 * view_.scale) list->AddLine(a, b, IM_COL32(214, 181, 122, 90), 1.2f);
+    ImVec2 a = screen(horizon_[0].latitude, horizon_[0].longitude);
+    for (std::size_t i = 1; i < horizon_.size(); ++i) {
+        const ImVec2 b = screen(horizon_[i].latitude, horizon_[i].longitude);
+        if (std::fabs(a.x - b.x) < 180 * f.view.scale) list->AddLine(a, b, IM_COL32(214, 181, 122, 90), 1.2f);
+        a = b;
     }
 }
 
@@ -559,47 +541,27 @@ ImU32 MapView::period_color(Period period) {
     return 0;
 }
 
-// Vakitler yalnız enleme ve yerel güneş saatine bağlıdır. Doku bu ikisine göre günde bir kez boyanır,
-// yer döndükçe haritanın üstünde kayar.
-std::vector<ImU32> MapView::paint_periods(double midnight, const Method& method) {
-    if (calendars_.empty() || !(calendars_method_ == method)) {
-        calendars_.clear(), calendars_method_ = method;
-        for (int y = 0; y < kPeriodsHeight; ++y) {
-            calendars_.emplace_back(Location{90 - (y + 0.5) * 180 / kPeriodsHeight, 0}, "", method);
-        }
-    }
-    const Date date = utc_date(midnight);
-    std::vector<ImU32> pixels(kPeriodsWidth * kPeriodsHeight);  // kutupta vaktin tanımsız olduğu satırlar saydam kalır
-    in_parallel([&](int first, int stride) {
-        for (int y = first; y < kPeriodsHeight; y += stride) {
-            const auto times = calendars_[y].times(date, 0);
-            if (!times) continue;
-            for (int x = 0; x < kPeriodsWidth; ++x) {
-                const ImU32 color = period_color(period_at(*times, midnight + (x + 0.5) * 86400 / kPeriodsWidth));
-                pixels[y * kPeriodsWidth + x] = (color & 0x00FFFFFF) | ImU32(kPeriodsVeil * 255) << IM_COL32_A_SHIFT;
-            }
-        }
-    });
-    return pixels;
+// Boyanan vakitleri ekran kartına yükler.
+void MapView::load_periods() {
+    if (!arrived(painting_)) return;
+    fill_texture(periods_, painting_.get());
+    periods_day_ = painting_day_, periods_method_ = painting_method_, periods_ready_ = true;
 }
 
 bool MapView::draw_periods(ImDrawList* list, double time, const Method& method) {
     const double midnight = std::floor(time / 86400) * 86400;
-    if (painting_.valid() && painting_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        const std::vector<ImU32> pixels = painting_.get();
-        glBindTexture(GL_TEXTURE_2D, periods_);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, kPeriodsWidth, kPeriodsHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-        periods_day_ = painting_day_, periods_method_ = painting_method_, periods_ready_ = true;
-    }
     if (!painting_.valid() && (!periods_ready_ || periods_day_ != midnight || !(periods_method_ == method))) {
         painting_day_ = midnight, painting_method_ = method;
-        painting_ = std::async(std::launch::async, [this, midnight, method] { return paint_periods(midnight, method); });
+        worker_.start([painter = painter_, midnight, method] { painter->start(midnight, method); });
+        start_slices(worker_, kPeriodsHeight, [painter = painter_](int first, int last) { painter->paint(first, last); });
+        painting_ = worker_.start([painter = painter_] { return painter->take(); });
     }
     if (!periods_ready_) return false;  // gün veya yöntem değişirken ise bir an önceki renkler kalır
     // Kutbun ötesine, başlığın arkasına taşmasın.
-    const float north = screen(90, view_.longitude).y, south = screen(-90, view_.longitude).y;
-    list->PushClipRect(ImVec2(origin_.x, north), ImVec2(origin_.x + size_.x, south), true);
-    draw_texture(list, periods_, (time - midnight) / 86400 - 0.5);
+    const Frame& f = camera_.frame();
+    const float north = screen(90, f.view.longitude).y, south = screen(-90, f.view.longitude).y;
+    list->PushClipRect(ImVec2(float(f.origin.x), north), ImVec2(float(f.origin.x + f.size.x), south), true);
+    draw_texture(list, f, periods_, (time - midnight) / 86400 - 0.5);
     list->PopClipRect();
     return true;
 }
@@ -607,46 +569,69 @@ bool MapView::draw_periods(ImDrawList* list, double time, const Method& method) 
 void MapView::draw_path(ImDrawList* list, const std::vector<Location>& path, ImU32 color) const {
     for (std::size_t i = 1; i < path.size(); ++i) {
         ImVec2 a = screen(path[i - 1].latitude, path[i - 1].longitude), b = screen(path[i].latitude, path[i].longitude);
-        if (std::fabs(a.x - b.x) > 180 * view_.scale) continue;  // haritanın öbür ucundan sürer
+        if (std::fabs(a.x - b.x) > 180 * camera_.frame().view.scale) continue;  // haritanın öbür ucundan sürer
         ImU32 alpha = ImU32(200 - 150 * i / path.size());
         list->AddLine(a, b, (color & 0x00FFFFFF) | alpha << IM_COL32_A_SHIFT, 1.6f);
     }
 }
 
-void MapView::find_labels(ImFont* font) {
+// Kalabalıktan başlayarak, adları birbirine değmeyen yerler. Durunca görünenden geniş bir alan için seçilir; harita
+// kayarken adlar da onunla kayar, yenileri ancak alan bitince aranır. Yakınlaşırken ölçek biraz değiştikçe seçilir.
+// Ne kadar küçük yerlere inileceğini her iki durumda da görünen alan belirler.
+void MapView::find_labels(const Frame& f, ImFont* font) {
+    const bool zooming = camera_.zooming();
+    if (covers(labelled_, f)) {
+        const double growth = f.view.scale / labelled_.view.scale;
+        if (zooming ? growth > 0.94 && growth < 1.1 : growth == 1 && labels_wide_) return;
+    }
+    labels_wide_ = !zooming;
+    const double margin = zooming ? 0.05 : kLabelMargin;
+    labelled_ = f;
+    labelled_.origin = {f.origin.x - margin * f.size.x, f.origin.y - margin * f.size.y};
+    labelled_.size = {f.size.x * (1 + 2 * margin), f.size.y * (1 + 2 * margin)};
+
     labels_.clear();
+    if (!zooming) places_.within(f.south(), f.north(), f.west(), f.east() - f.west(), kExaminedLabels, visible_);
+    const int smallest = zooming || visible_.size() < kExaminedLabels ? INT_MAX : visible_.back();  // sıraları nüfusa göredir
+    const double west = labelled_.west(), width = labelled_.east() - west, turn = 360 * f.view.scale;
+    places_.within(labelled_.south(), labelled_.north(), west, width, zooming ? kExaminedLabels : 3 * kExaminedLabels, visible_);
+    int shown = 0;
     std::vector<ImVec4> boxes;
-    int examined = 0;
-    // Yuvarlama payıyla görünen aralık; kesin sınama aşağıdadır.
-    const float north = float(view_.latitude + (middle_.y - origin_.y) / view_.scale + 0.01);
-    const float south = float(north - size_.y / view_.scale - 0.02);
-    const float west = float(wrap(view_.longitude - (middle_.x - origin_.x) / view_.scale - 0.01));
-    const float width = float(size_.x / view_.scale + 0.02);
-    for (std::size_t i = 0; i < positions_.size(); ++i) {
-        if (positions_[i].y > north || positions_[i].y < south) continue;
-        const float east = positions_[i].x - west;  // batı kenarından uzaklık
-        if ((east < 0 ? east + 360 : east) > width) continue;
-        const Place& place = places_.all()[i];
-        ImVec2 point = screen(place.location.latitude, place.location.longitude);
-        if (point.x < origin_.x || point.x > origin_.x + size_.x || point.y < origin_.y ||
-            point.y > origin_.y + size_.y) continue;
-        if (++examined > kExaminedLabels || labels_.size() == kMaximumLabels) break;
-        ImVec2 text = font->CalcTextSizeA(font->FontSize, 1e6f, 0, place.name.data(), place.name.data() + place.name.size());
-        ImVec4 box(point.x - 8, point.y - text.y / 2 - 3, point.x + text.x + 14, point.y + text.y / 2 + 3);
-        bool free = std::none_of(boxes.begin(), boxes.end(), [&](const ImVec4& b) {
-            return box.x < b.z && b.x < box.z && box.y < b.w && b.y < box.w;
-        });
-        if (free) boxes.push_back(box), labels_.push_back({&place, point});
+    const float half = font->FontSize / 2 + 3;
+    for (int i : visible_) {
+        if (i > smallest || shown == kMaximumLabels) break;
+        const Place place = places_.at(std::size_t(i));
+        double east = std::remainder(place.location.longitude - west, 360.0);
+        if (east < 0) east += 360;
+        const float x = float(east * f.view.scale), y = float((labelled_.north() - place.location.latitude) * f.view.scale);
+        ImVec4 box(x - 8, y - half, x + 14, y + half);
+        auto free = [&] {
+            return std::none_of(boxes.begin(), boxes.end(), [&](const ImVec4& b) { return box.x < b.z && b.x < box.z && box.y < b.w && b.y < box.w; });
+        };
+        if (!free()) continue;  // yazıyı ölçmek pahalıdır; çoğu yer daha adı eklenmeden elenir
+        box.z += font->CalcTextSizeA(font->FontSize, 1e6f, 0, place.name.data(), place.name.data() + place.name.size()).x;
+        if (!free()) continue;
+        labels_.push_back(place);
+        const ScreenPoint point = f.screen(place.location.latitude, place.location.longitude);
+        shown += point.x >= f.origin.x && point.x <= f.origin.x + f.size.x && point.y >= f.origin.y && point.y <= f.origin.y + f.size.y;
+        // Bütün dünya görünürken alanın iki ucu aynı yerdir; uçtaki ad öbür uçta da yer tutar.
+        for (double shift : {0.0, -turn, turn}) {
+            if (shift != 0 && (width < 360 || box.z + shift < -8 || box.x + shift > turn + kWidestLabel)) continue;
+            boxes.emplace_back(float(box.x + shift), box.y, float(box.z + shift), box.w);
+        }
     }
 }
 
 void MapView::draw_labels(ImDrawList* list, ImFont* font) {
-    find_labels(font);
-    for (const Label& label : labels_) {
-        const char *begin = label.place->name.data(), *end = begin + label.place->name.size();
-        list->AddCircleFilled(label.point, 3.5f, IM_COL32(11, 14, 20, 220));
-        list->AddCircleFilled(label.point, 2.2f, IM_COL32(204, 211, 223, 255));
-        ImVec2 text(label.point.x + 7, label.point.y - font->FontSize / 2);
+    const Frame& f = camera_.frame();
+    find_labels(f, font);
+    for (const Place& place : labels_) {
+        const ImVec2 point = screen(place.location.latitude, place.location.longitude);
+        if (point.x < f.origin.x || point.x > f.origin.x + f.size.x || point.y < f.origin.y || point.y > f.origin.y + f.size.y) continue;
+        const char *begin = place.name.data(), *end = begin + place.name.size();
+        list->AddCircleFilled(point, 3.5f, IM_COL32(11, 14, 20, 220));
+        list->AddCircleFilled(point, 2.2f, IM_COL32(204, 211, 223, 255));
+        ImVec2 text(point.x + 7, point.y - font->FontSize / 2);
         for (ImVec2 d : {ImVec2(-1, 0), ImVec2(1, 0), ImVec2(0, -1), ImVec2(1, 1)}) {
             list->AddText(font, font->FontSize, ImVec2(text.x + d.x, text.y + d.y), IM_COL32(8, 14, 24, 170), begin, end);
         }

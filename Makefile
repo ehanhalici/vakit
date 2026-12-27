@@ -6,7 +6,7 @@ ANDROID_RUN = $(if $(ANDROID_NDK_ROOT),sh -c,nix-shell android/shell.nix --run)
 GRADLE = gradle -p android --project-cache-dir ../build/android/.gradle
 APK = build/android/gradle/outputs/apk/debug/vakit-debug.apk
 
-.PHONY: all main run test moon-data clean android android-install android-release
+.PHONY: all main run test moon-data data clean android android-install android-release benchmark benchmark-pc profile profile-pc analyze
 
 all: main
 
@@ -27,17 +27,45 @@ moon-data: $(PC)/Makefile
 	+cmake --build $(PC) --target build_moon
 	$(PC)/build_moon 16 17 src/moon_data.inc
 
+# tools/build_places.py ile tools/build_borders.py'nin çıktısından programın verisi (tools/pack_data.cpp)
+data: $(PC)/Makefile
+	+cmake --build $(PC) --target pack_data
+	$(PC)/pack_data .cache/places/places.tsv .cache/borders/borders.raw data
+
 # Telefona doğrudan kurulan deneme paketi
 android:
-	$(ANDROID_RUN) '$(GRADLE) assembleDebug'
+	$(ANDROID_RUN) '$(GRADLE) :assembleDebug'
 	@echo "Hazır: $(APK)"
 
 android-install: android
 	$(ANDROID_RUN) 'adb install -r $(APK)'
 
+# Bağlı telefonda CPU, güç ve bellek ölçümü; seçenekler tools/benchmark.py'de (ARGS=--quick)
+benchmark: android $(PC)/Makefile
+	+cmake --build $(PC) --target test_widget
+	$(ANDROID_RUN) '$(GRADLE) :benchmark:assembleDebug && python3 tools/benchmark.py $(ARGS)'
+
+# Masaüstünde donma arayan uzun oyun ve CPU, yanıt, bellek ölçümü; seçenekler tools/play.py'de
+benchmark-pc: main
+	nix-shell tools/shell.nix --run 'python3 tools/play.py $(ARGS)'
+
+# Gizli hataları arar: iş parçacığı yarışı, bellek, sıfıra bölme (tools/analyze.py)
+TESTS = $(addprefix test_,settings timezone places sun moon hijri prayer diyanet widget camera worker)
+analyze: $(PC)/Makefile
+	nix-shell --run 'for c in memory thread; do (cmake -S . -B build/$$c -DVAKIT_CHECK=$$c >/dev/null && cmake --build build/$$c -j8 --target main $(TESTS)) & done; wait'
+	nix-shell tools/shell.nix --run 'python3 tools/analyze.py'
+
+# İşlemcinin zamanı hangi işe gidiyor: masaüstünde ve bağlı telefonda
+profile-pc:
+	nix-shell --run 'cmake -S . -B build/profile -DVAKIT_CHECK=profile >/dev/null && cmake --build build/profile -j8 --target main'
+	nix-shell tools/shell.nix --run 'python3 tools/play.py --profile --program build/profile/main $(ARGS)'
+
+profile: android
+	$(ANDROID_RUN) '$(GRADLE) :benchmark:assembleDebug && python3 tools/benchmark.py --profile $(ARGS)'
+
 # Play paketi; android/keystore.properties varsa imzalanır
 android-release:
-	$(ANDROID_RUN) '$(GRADLE) bundleRelease'
+	$(ANDROID_RUN) '$(GRADLE) :bundleRelease'
 
 clean:
 	rm -rf build main

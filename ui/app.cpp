@@ -17,6 +17,7 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -130,15 +131,20 @@ void arrange(ImVec2 display) {
     }
 }
 
-struct Spot {  // seçili yer
+struct Spot {
     Location location{38.72868, 34.38236, 1054};
     std::string name, detail, zone, country;
     double distance = 0;  // adı verilen yere, km; içindeyse 0
     bool exact_elevation = false;
-} spot;
+};
 
-double selected_time;
-bool live = true;
+// Hicri tarih ile günün adı gece yarısı değil akşam vaktinde değişir.
+struct ReligiousDay {
+    double end;  // akşam vakti
+    HijriDate hijri;
+    int weekday;
+    HijriMonth month;
+};
 
 // Seçilen yere ve güne bağlı sonuçlar
 struct Day {
@@ -148,15 +154,21 @@ struct Day {
     MoonEvents moon;
     SolarPrayerTimes solar;
     std::optional<PrayerTimes> diyanet, tomorrow, yesterday;
-} day;
-std::unique_ptr<PrayerCalendar> calendar;
-Method method = kUsualMethod;  // ikindi ve yüksek enlem için kullanıcının seçtiği
+    ReligiousDay religious[3];  // önceki, bu ve sonraki gün
+    bool starts_light;  // gün başlarken Güneş ufkun üstünde
+};
 std::filesystem::path settings_folder;
 
 // Yolların üstünde, seçili yerin saatiyle her 3 saatte bir
 struct Mark {
     double time;
     Location sun, moon;
+};
+
+// Evreler, aralarından biri geçilene dek aynı kalır.
+struct Phases {
+    double from = 0, to = 0;  // geçerli oldukları aralık
+    double last_new_moon, next[4];  // sonraki yeni ay, ilk dördün, dolunay, son dördün
 };
 
 // Seçilen ana bağlı sonuçlar
@@ -168,23 +180,47 @@ struct Now {
     Location subsolar, sublunar;
     std::vector<Location> sun_path, moon_path;  // önümüzdeki 24 saat
     std::vector<Mark> marks;
-    HijriDate hijri;
-    int weekday;  // hicri günün adı; o da akşam vaktinde değişir
-    HijriMonth month;
-    double last_new_moon, next[4];  // sonraki yeni ay, ilk dördün, dolunay, son dördün
-} now;
+    ReligiousDay religious;
+    Phases phases;
+};
 constexpr double kKerahatWarning = 3600;  // kerahate bu kadar kala haber verilir, saniye
 constexpr double kPathStep = 1800, kMarkStep = 3 * 3600;
 
+// Ekranda görünen: bir yer, bir an ve onlar için hesaplananlar. Hep birlikte değişir; bir yerin vakitleri başka
+// bir yerin adıyla hiç görünmez.
+struct Scene {
+    Spot spot;
+    TimeZone zone;
+    Method method;
+    double time;
+    Day day;
+    Now now;
+} shown;
+const Spot& spot = shown.spot;
+const TimeZone& zone = shown.zone;
+const Method& method = shown.method;
+double& selected_time = shown.time;
+const Day& day = shown.day;
+Now& now = shown.now;
+
+// Kullanıcının istediği. Yeri, yöntemi veya günü görünenden farklıysa hesabı arka planda yapılır.
+struct Wanted {
+    Spot spot;
+    TimeZone zone;
+    Method method = kUsualMethod;  // ikindi ve yüksek enlem için
+    double time = 0;
+    bool changed = true;  // yer veya yöntem
+} wanted;
+bool live = true;  // şimdiki zaman gösterilir
+
 ZoneList zones;
-TimeZone zone;       // seçili yerin
 
 struct Clock {
     Date date;
     int hour, minute, second;
 };
-Clock local_time(double time) {
-    const double local = std::floor(time) + zone.offset(time);
+Clock local_time(double time, const TimeZone& place = zone) {
+    const double local = std::floor(time) + place.offset(time);
     const Date date = utc_date(local);
     const int seconds = int(local - unix_time(date));
     return {date, seconds / 3600, seconds / 60 % 60, seconds % 60};
@@ -237,44 +273,44 @@ double distance_to(const Place& place, double latitude, double longitude) {
 }
 
 // Tıklanan nokta için ad, ülke, saat dilimi ve rakım. `place` verilirse yerin kendisi seçilir.
-Spot describe(const Places& places, const World& world, double latitude, double longitude, const Place* place) {
+Spot describe(const Places& places, const World& world, double latitude, double longitude, const std::optional<Place>& chosen) {
     Spot result;
     result.location = {latitude, longitude, 0};
     const World::Country* country = nullptr;
     double distance = 0;
-    if (place) {
-        result.location = place->location;
+    Place place;
+    if (chosen) {
+        place = *chosen;
+        result.location = place.location;
     } else {
-        place = places.nearest(latitude, longitude);
-        distance = distance_to(*place, latitude, longitude);
+        place = places.nearest(latitude, longitude).value_or(place);  // sınırsız aramada hep vardır
+        distance = distance_to(place, latitude, longitude);
         country = world.country_at(latitude, longitude);
         // Sınırın öbür yanındaki daha yakın şehir değil, noktanın kendi ülkesi geçerlidir.
         // Deniz aşırı topraklar listede ayrı ülke olduğundan çok uzaktaki sonuç alınmaz.
-        if (country && country->code != place->country) {
-            const Place* same = places.nearest(latitude, longitude, country->code);
-            if (same && distance_to(*same, latitude, longitude) < distance + kOpenSeaKm) {
-                place = same, distance = distance_to(*same, latitude, longitude);
+        if (country && country->code != place.country) {
+            if (const auto same = places.nearest(latitude, longitude, country->code, distance + kOpenSeaKm)) {
+                place = *same, distance = distance_to(place, latitude, longitude);
             }
         }
     }
     if (!country && distance > kOpenSeaKm) {
         int hours = int(std::lround(longitude / 15));
         result.name = "Açık deniz";
-        result.detail = format("%s: %.0f km", std::string(place->name).c_str(), distance);
+        result.detail = format("%s: %.0f km", std::string(place.name).c_str(), distance);
         result.zone = format("Etc/GMT%+d", -hours);  // POSIX işareti terstir
         return result;
     }
-    result.name = place->name;
+    result.name = place.name;
     if (distance > kNearKm) result.distance = distance;
-    std::string_view country_name = country ? country->name : places.country_name(place->country);
-    result.detail = place->region;
-    if (place->region.empty() || place->region == place->name) result.detail = "";
+    std::string_view country_name = country ? country->name : places.country_name(place.country);
+    if (place.region != place.name) result.detail = place.region;
     if (!result.detail.empty()) result.detail += ", ";
     result.detail += country_name;
-    result.zone = place->zone;
-    result.country = place->country;
+    result.zone = place.zone;
+    result.country = place.country;
     result.exact_elevation = distance <= kNearKm;
-    if (result.exact_elevation) result.location.elevation = place->location.elevation;
+    if (result.exact_elevation) result.location.elevation = place.location.elevation;
     else if (country) result.location.elevation = world.elevation(latitude, longitude);
     return result;
 }
@@ -282,23 +318,23 @@ Spot describe(const Places& places, const World& world, double latitude, double 
 std::string name_text(const Spot& s) { return s.distance > 0 ? s.name + format(" (%.0f km)", s.distance) : s.name; }
 
 void select_spot(Spot next) {
-    spot = std::move(next);
-    zone = zones.find(std::string(spot.zone));
-    calendar = std::make_unique<PrayerCalendar>(spot.location, spot.country, method);
-    day.date = {};  // günü yeniden hesaplat
+    wanted.spot = std::move(next);
+    wanted.zone = zones.find(wanted.spot.zone);
+    wanted.changed = true;
 }
 
 // Android'de ana ekrandaki widget uygulama çalışmadan hesaplar; yer listesini okumasın.
 void inform_widget() {
     if (current_platform() != Platform::Android) return;
-    save_place(settings_folder, {spot.name, spot.country, spot.zone, spot.location, method});
+    save_place(settings_folder, {wanted.spot.name, wanted.spot.country, wanted.spot.zone, wanted.spot.location, wanted.method});
 }
 
 // Yer ve yöntem, bir sonraki açılış için.
 void remember() {
     inform_widget();
-    const std::string place = spot.distance > 0 || spot.country.empty() ? "" : spot.name;
-    if (!save_settings(settings_folder, {place, spot.location.latitude, spot.location.longitude, method})) {
+    const Spot& s = wanted.spot;
+    const std::string place = s.distance > 0 || s.country.empty() ? "" : s.name;
+    if (!save_settings(settings_folder, {place, s.location.latitude, s.location.longitude, wanted.method})) {
         std::fprintf(stderr, "vakit: ayarlar kaydedilemedi: %s\n", settings_folder.string().c_str());
     }
 }
@@ -309,43 +345,21 @@ void choose_spot(Spot next) {
 }
 
 void choose_method(Method next) {
-    method = next;
-    select_spot(spot);  // takvim yeni yöntemle kurulur
+    wanted.method = next, wanted.changed = true;
     remember();
 }
 
 // Son seçilen yer; kayıt yoksa ilk açılışın yeri.
 void restore_spot(const Places& places, const World& world) {
     auto saved = load_settings(settings_folder);
-    if (!saved) saved = Settings{"", spot.location.latitude, spot.location.longitude, kUsualMethod};
-    method = saved->method;
-    const Place* place = nullptr;
-    for (const Place& p : places.all()) {
-        if (p.name == saved->place && std::fabs(p.location.latitude - saved->latitude) < 1e-5 &&
-            std::fabs(p.location.longitude - saved->longitude) < 1e-5) {
-            place = &p;
-            break;
-        }
-    }
+    if (!saved) saved = Settings{"", Spot().location.latitude, Spot().location.longitude, kUsualMethod};
+    wanted.method = saved->method;
+    std::optional<Place> place;
+    std::vector<int> here;
+    places.within(saved->latitude - 1e-5, saved->latitude + 1e-5, saved->longitude - 1e-5, 2e-5, 100, here);
+    for (int i : here) if (const Place p = places.at(std::size_t(i)); p.name == saved->place && !place) place = p;
     select_spot(describe(places, world, saved->latitude, saved->longitude, place));
     inform_widget();
-}
-
-void calculate_day(Date date) {
-    const double midnight = unix_time(date);
-    day.date = date;
-    day.offset = zone.offset(zone.from_local(midnight + kDay / 2));
-    day.start = midnight - day.offset;
-    // Saatin değiştiği gün 24 saat değildir; Ay olayları günün gerçek uçları arasında aranır.
-    const double first = zone.from_local(midnight), last = zone.from_local(midnight + kDay);
-    // Birbirinden bağımsız ve onar milisaniyelik hesaplar; tıklama beklemesin.
-    auto sun = std::async(std::launch::async, [&] { return sun_events(date, spot.location, day.offset); });
-    auto moon = std::async(std::launch::async, [&] { return moon_events(first, last, spot.location); });
-    auto solar = std::async(std::launch::async, [&] { return solar_prayer_times(date, spot.location, spot.country, day.offset, method.asr); });
-    day.diyanet = calendar->times(date, day.offset);
-    day.tomorrow = calendar->times(utc_date(unix_time(date) + kDay), day.offset);
-    day.yesterday = calendar->times(utc_date(unix_time(date) - kDay), day.offset);
-    day.sun = sun.get(), day.moon = moon.get(), day.solar = solar.get();
 }
 
 // Tepe noktaları pahalıdır (0,07 ms). Yollar sabit aralıklı anlardan çizilir ki zaman
@@ -354,68 +368,113 @@ struct Overhead {
     Location sun, moon;
 };
 Overhead overhead(double time) {
+    static std::mutex mutex;
     static std::map<double, Overhead> known;
-    auto found = known.find(time);
-    if (found != known.end()) return found->second;
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (const auto found = known.find(time); found != known.end()) return found->second;
     if (known.size() > 5000) known.clear();
     return known[time] = {subsolar_point(time), sublunar_point(time)};
 }
 
-// Evreler, aralarından biri geçilene dek aynı kalır.
-void calculate_phases(double time) {
-    static double from = 0, to = 0;
-    if (time >= from && time < to) return;
-    now.last_new_moon = previous_moon_phase(time, 0);
-    from = now.last_new_moon;
+void calculate_phases(Phases& phases, double time) {
+    if (time >= phases.from && time < phases.to) return;
+    phases.last_new_moon = previous_moon_phase(time, 0);
+    phases.from = phases.last_new_moon;
     for (int i = 0; i < 4; ++i) {
-        if (i > 0) from = std::max(from, previous_moon_phase(time, i * 90));
-        now.next[i] = next_moon_phase(time, i * 90);
-        to = i > 0 ? std::min(to, now.next[i]) : now.next[i];
+        if (i > 0) phases.from = std::max(phases.from, previous_moon_phase(time, i * 90));
+        phases.next[i] = next_moon_phase(time, i * 90);
+        phases.to = i > 0 ? std::min(phases.to, phases.next[i]) : phases.next[i];
     }
 }
 
-Atmosphere atmosphere() { return {standard_pressure(spot.location.elevation)}; }
+Atmosphere atmosphere(const Location& location) { return {standard_pressure(location.elevation)}; }
 
-void calculate_now() {
-    const double time = now.time = selected_time;
-    now.sun = sun_position(time, spot.location, atmosphere());
-    now.moon = moon_position(time, spot.location, atmosphere());
-    now.phase = moon_phase(time);
-    now.subsolar = subsolar_point(time);
-    now.sublunar = sublunar_point(time);
-    now.sun_path = {now.subsolar}, now.moon_path = {now.sublunar}, now.marks.clear();
-    for (double t = (std::floor(time / kPathStep) + 1) * kPathStep; t < time + kDay; t += kPathStep) {
-        now.sun_path.push_back(overhead(t).sun);
-        now.moon_path.push_back(overhead(t).moon);
+void calculate_now(Now& out, const Location& location, const Day& that_day, double time) {
+    out.time = time;
+    out.sun = sun_position(time, location, atmosphere(location));
+    out.moon = moon_position(time, location, atmosphere(location));
+    out.phase = moon_phase(time);
+    out.subsolar = subsolar_point(time);
+    out.sublunar = sublunar_point(time);
+    out.sun_path = {out.subsolar}, out.moon_path = {out.sublunar}, out.marks.clear();
+    // `after` anından sonraki, `step`in katı olan i. an
+    auto mark = [](double after, double step, int i) { return (std::floor(after / step) + i) * step; };
+    for (int i = 1; mark(time, kPathStep, i) < time + kDay; ++i) {
+        const Overhead at = overhead(mark(time, kPathStep, i));
+        out.sun_path.push_back(at.sun);
+        out.moon_path.push_back(at.moon);
     }
-    for (double t = (std::floor((time + day.offset) / kMarkStep) + 1) * kMarkStep - day.offset; t < time + kDay; t += kMarkStep) {
-        now.marks.push_back({t, overhead(t).sun, overhead(t).moon});
+    for (int i = 1; mark(time + that_day.offset, kMarkStep, i) - that_day.offset < time + kDay; ++i) {
+        const double t = mark(time + that_day.offset, kMarkStep, i) - that_day.offset;
+        const Overhead at = overhead(t);
+        out.marks.push_back({t, at.sun, at.moon});
     }
-    // Ay başı hesabı pahalıdır; yalnız gün değişince yapılır.
-    static std::optional<double> last;
-    Date date = religious_date(time, day.offset, *calendar);
-    if (last != unix_time(date)) {
-        last = unix_time(date);
-        now.hijri = hijri_date(date);
-        now.weekday = weekday_of(date);
-        now.month = hijri_month(now.hijri.year, now.hijri.month);
-    }
-    calculate_phases(time);
+    out.religious = *std::find_if(that_day.religious, std::end(that_day.religious) - 1, [&](const ReligiousDay& d) { return time < d.end; });
+    calculate_phases(out.phases, time);
 }
+
+// Yer, yöntem veya gün değişince gereken bütün hesap; telefonda saniyenin onda birkaçı sürer. Yalnız arka plandaki
+// işler kullanır.
+class SceneCalculator {
+public:
+    Scene calculate(const Wanted& w) {
+        if (w.changed || !calendar_) calendar_ = std::make_unique<PrayerCalendar>(w.spot.location, w.spot.country, w.method);
+        Scene scene{w.spot, w.zone, w.method, w.time, {}, {}};
+        calculate_day(scene, local_time(w.time, w.zone).date);
+        scene.now.phases = phases_;
+        calculate_now(scene.now, w.spot.location, scene.day, w.time);
+        phases_ = scene.now.phases;
+        return scene;
+    }
+
+private:
+    void calculate_day(Scene& scene, Date date) {
+        const Spot& s = scene.spot;
+        Day& out = scene.day;
+        const double midnight = unix_time(date);
+        out.date = date;
+        out.offset = scene.zone.offset(scene.zone.from_local(midnight + kDay / 2));
+        out.start = midnight - out.offset;
+        out.diyanet = calendar_->times(date, out.offset);
+        out.tomorrow = calendar_->times(utc_date(midnight + kDay), out.offset);
+        out.yesterday = calendar_->times(utc_date(midnight - kDay), out.offset);
+        out.solar = solar_prayer_times(date, s.location, s.country, out.offset, scene.method.asr);
+        out.sun = sun_events(date, s.location, out.offset);
+        // Saatin değiştiği gün 24 saat değildir; Ay olayları günün gerçek uçları arasında aranır.
+        out.moon = moon_events(scene.zone.from_local(midnight), scene.zone.from_local(midnight + kDay), s.location);
+        out.starts_light = sun_position(out.start, s.location).altitude > kStandardHorizon;
+        for (int i = 0; i < 3; ++i) {
+            const Date that = utc_date(midnight + (i - 1) * kDay);
+            const HijriDate hijri = hijri_date(that);
+            out.religious[i] = {religious_day_end(that, out.offset, *calendar_), hijri, weekday_of(that), hijri_month(hijri.year, hijri.month)};
+        }
+    }
+
+    std::unique_ptr<PrayerCalendar> calendar_;  // mevsimi saklar; aynı yerin öbür günleri hemen çıkar
+    Phases phases_;
+};
+std::shared_ptr<SceneCalculator> calculator;
+std::future<Scene> calculating;
 
 // Gök, Güneş haritada yarım piksel ilerleyince veya dakika değişince yeniden hesaplanır.
-void update(double pixels_per_degree) {
-    if (live) selected_time = double(std::time(nullptr));
-    const Date date = local_time(selected_time).date;
-    bool new_day = date.year != day.date.year || date.month != day.date.month || date.day != day.date.day;
-    if (new_day) calculate_day(date);
+void update(Worker& worker, double pixels_per_degree) {
+    if (live) wanted.time = double(std::time(nullptr));
+    if (arrived(calculating)) shown = calculating.get();
+    if (calculating.valid()) return;  // hazır olana dek bir önceki görünür
+    const Date date = local_time(wanted.time, wanted.zone).date;
+    if (wanted.changed || date.year != day.date.year || date.month != day.date.month || date.day != day.date.day) {
+        calculating = worker.start([calculator = calculator, w = wanted] { return calculator->calculate(w); }, true);
+        wanted.changed = false;
+        return;
+    }
+    selected_time = wanted.time;
     const double age = selected_time - now.time, step = live ? 0.5 / pixels_per_degree * 240 : 0;  // derecesi 240 saniye
     const bool same_minute = std::floor(selected_time / 60) == std::floor(now.time / 60);
-    if (new_day || !(age == 0 || (age > 0 && age < step && same_minute))) calculate_now();
+    if (!(age == 0 || (age > 0 && age < step && same_minute))) calculate_now(now, spot.location, day, selected_time);
 }
 
 void move_days(int days) {
-    selected_time = zone.from_local(selected_time + zone.offset(selected_time) + days * kDay);
+    wanted.time = wanted.zone.from_local(wanted.time + wanted.zone.offset(wanted.time) + days * kDay);
     live = false;
 }
 
@@ -469,7 +528,8 @@ void draw_moon(ImDrawList* list, ImVec2 center, float radius) {
     list->AddCircleFilled(center, radius, IM_COL32(30, 35, 45, 255), 48);
     double angle = now.phase.longitude * M_PI / 180;
     bool right = (now.phase.longitude < 180) == (spot.location.latitude >= 0);
-    for (float y = -radius; y <= radius; y += 0.5f) {
+    for (int i = 0; i <= int(4 * radius); ++i) {
+        const float y = 0.5f * float(i) - radius;
         float half = std::sqrt(std::max(0.0f, radius * radius - y * y));
         float from = half * float(std::cos(angle)), to = half;
         if (!right) from = -from, to = -to;
@@ -482,16 +542,18 @@ void draw_sun(ImDrawList* list, ImVec2 center, float radius) {
     list->AddCircleFilled(center, radius, IM_COL32(244, 220, 166, 255), 48);
 }
 
+// Dokunulan yere hemen konur; vakitleri hesaplanınca gelir.
 void draw_pin(ImDrawList* list, const MapView& map, bool with_name) {
-    ImVec2 p = map.screen(spot.location.latitude, spot.location.longitude);
+    const Spot& s = wanted.spot;
+    ImVec2 p = map.screen(s.location.latitude, s.location.longitude);
     list->AddCircle(p, 7.5f, IM_COL32(11, 14, 20, 190), 32, 5);
     list->AddCircle(p, 7.5f, kText, 32, 1.6f);
     list->AddCircleFilled(p, 2.8f, kText, 16);
     if (!with_name) return;
     // Sağda yer yoksa ad noktanın soluna yazılır.
-    const float width = text_width(fonts.body, spot.name) + 20;
+    const float width = text_width(fonts.body, s.name) + 20;
     const bool left = p.x + width > layout.display.x && p.x - width > 0;
-    map_text(list, fonts.body, ImVec2(p.x + (left ? -16 : 16), p.y - 11), kText, spot.name, left ? 1 : 0);
+    map_text(list, fonts.body, ImVec2(p.x + (left ? -16 : 16), p.y - 11), kText, s.name, left ? 1 : 0);
 }
 
 bool near_mouse(ImVec2 point, float radius) {
@@ -525,20 +587,38 @@ void tooltip(const char* title, const std::vector<Row>& rows) {
     ImGui::PopStyleVar();
 }
 
+// Bilgi kutuları saniyesi saniyesine doğrudur ama kutu açıkken her karede değil, saniyede bir hesaplanır.
+struct Moment {
+    double time = NAN;
+    Location location;
+    SunPosition sun;
+    MoonPosition moon;
+    double sun_distance = 0;  // km
+};
+const Moment& moment() {
+    static Moment m;
+    const Location& l = spot.location;
+    if (m.time != selected_time || m.location.latitude != l.latitude || m.location.longitude != l.longitude || m.location.elevation != l.elevation) {
+        m = {selected_time, l, sun_position(selected_time, l, atmosphere(l)), moon_position(selected_time, l, atmosphere(l)),
+             sun_ephemeris(selected_time).distance_au * 149597870.7};
+    }
+    return m;
+}
+
 void sun_tooltip() {
-    const SunPosition sun = sun_position(selected_time, spot.location, atmosphere());
+    const SunPosition& sun = moment().sun;
     tooltip("Güneş", {{"Yükseklik", format("%.2f°", sun.apparent_altitude)},
                       {"Yön", format("%.2f°", sun.azimuth)},
                       {"Doğuş", event_text(day.sun.sunrise)},
                       {"Tepe", clock_text(day.sun.transit)},
                       {"Batış", event_text(day.sun.sunset)},
-                      {"Uzaklık", format("%.0f km", sun_ephemeris(selected_time).distance_au * 149597870.7)}});
+                      {"Uzaklık", format("%.0f km", moment().sun_distance)}});
 }
 
 void moon_tooltip() {
-    const MoonPosition moon = moon_position(selected_time, spot.location, atmosphere());
+    const MoonPosition& moon = moment().moon;
     std::vector<Row> rows = {{"Aydınlık", format("%%%.1f", now.phase.illuminated * 100)},
-                             {"Yaş", format("%.1f gün", (selected_time - now.last_new_moon) / kDay)},
+                             {"Yaş", format("%.1f gün", (selected_time - now.phases.last_new_moon) / kDay)},
                              {"Yükseklik", format("%.2f°", moon.apparent_altitude)},
                              {"Yön", format("%.2f°", moon.azimuth)},
                              {"Doğuş", event_text(day.moon.rises)},
@@ -547,8 +627,8 @@ void moon_tooltip() {
                              {"Uzaklık", format("%.0f km", moon.distance_km)}};
     const char* const names[] = {"Yeni ay", "İlk dördün", "Dolunay", "Son dördün"};
     int order[] = {0, 1, 2, 3};
-    std::sort(order, order + 4, [](int a, int b) { return now.next[a] < now.next[b]; });
-    for (int i : order) rows.push_back({names[i], date_text(now.next[i])});
+    std::sort(order, order + 4, [](int a, int b) { return now.phases.next[a] < now.phases.next[b]; });
+    for (int i : order) rows.push_back({names[i], date_text(now.phases.next[i])});
     tooltip(kPhases[int(phase_name(now.phase))], rows);
 }
 
@@ -567,8 +647,8 @@ void draw_sky(ImDrawList* list, MapView& map) {
     ImVec2 moon = map.screen(now.sublunar.latitude, now.sublunar.longitude);
     const float size = std::clamp(layout.display.x / 900, 0.65f, 1.0f);  // küçük haritada küçük cisimler
     const bool sparse = layout.display.x < 520;  // saatler üst üste binmesin
-    const ImVec2 pin = map.screen(spot.location.latitude, spot.location.longitude);
-    const float pin_width = text_width(fonts.body, spot.name) + 38;
+    const ImVec2 pin = map.screen(wanted.spot.location.latitude, wanted.spot.location.longitude);
+    const float pin_width = text_width(fonts.body, wanted.spot.name) + 38;
     auto marks = [&](Location Mark::*point, ImVec2 body, ImU32 color, float side) {
         for (const Mark& mark : now.marks) {
             if (sparse && std::llround((mark.time + day.offset) / kMarkStep) % 2) continue;
@@ -625,7 +705,7 @@ bool calendar_open = false, settings_open = false, close_popup = false;
 
 // Takvim: ayın günleri. Bir güne basılınca saat korunarak o güne gidilir.
 void show_calendar() {
-    static int year, month;
+    static int year = 1900, month = 1;
     if (ImGui::IsWindowAppearing()) year = day.date.year, month = day.date.month;
     ImGui::PushFont(fonts.body);
     auto turn = [&](int months) {
@@ -664,7 +744,7 @@ void show_calendar() {
             ImGui::TableNextColumn();
             bool selected = d == day.date.day && month == day.date.month && year == day.date.year;
             if (ImGui::Selectable(format("%d", d).c_str(), selected, 0, ImVec2(cell, row))) {
-                move_days(int((first - unix_time(day.date)) / kDay) + d - 1);
+                move_days(int((first - unix_time(local_time(wanted.time, wanted.zone).date)) / kDay) + d - 1);
                 forget_touch();
             }
         }
@@ -677,7 +757,8 @@ void show_calendar() {
 // Üstte hicri tarih, miladi tarih ve gün. Gün ile hicri tarih akşam vaktinde, miladi tarih gece yarısı değişir.
 void show_header() {
     const bool corner = layout.shape == Layout::Shape::Short;  // solda; ortada Avrupa görünsün
-    const std::string hijri = format("%d %s %d", now.hijri.day, kHijriMonths[now.hijri.month - 1], now.hijri.year);
+    const HijriDate& religious = now.religious.hijri;
+    const std::string hijri = format("%d %s %d", religious.day, kHijriMonths[religious.month - 1], religious.year);
     const std::string date = format("%d %s %d", day.date.day, kMonths[day.date.month - 1], day.date.year);
     ImFont* const large = corner ? fonts.large : layout.header >= 122 ? fonts.huge : fonts.title;
     ImFont* const font = corner ? fitting({fonts.large, fonts.body}, hijri, layout.display.x * 0.45f)
@@ -694,13 +775,13 @@ void show_header() {
     const float date_middle = corner ? kMargin + 6 + 22 + date_width / 2 : middle;
     text(list, font, ImVec2(middle, top + (large->FontSize - font->FontSize) / 2), kText, hijri, 0.5f);
 
-    text(list, fonts.body, ImVec2(date_middle, day_top), kAccent, kDays[now.weekday], 0.5f);
+    text(list, fonts.body, ImVec2(date_middle, day_top), kAccent, kDays[now.religious.weekday], 0.5f);
 
     ImGui::SetCursorPos(ImVec2(0, top));
     ImGui::InvisibleButton("hicri", ImVec2(panel, date_top - 10 - top));
     if (ImGui::IsItemHovered()) {
-        tooltip(kHijriMonths[now.hijri.month - 1], {{"İçtima", date_text(now.month.conjunction)},
-                                                    {"Hilalin ilk görünüşü", date_text(now.month.first_visibility)}});
+        tooltip(kHijriMonths[religious.month - 1], {{"İçtima", date_text(now.religious.month.conjunction)},
+                                                    {"Hilalin ilk görünüşü", date_text(now.religious.month.first_visibility)}});
     }
     const float hit = fonts.body->FontSize + 20, arrow = date_width / 2 + (corner ? 16 : 28);
     bool hovered;
@@ -743,8 +824,7 @@ void show_timeline(ImDrawList* list, ImVec2 corner, float width) {
             stops.push_back({std::clamp(float((event.time + shift - day.start) / kDay), previous, 1.0f), color});
         }
     };
-    bool up = sun_position(day.start, spot.location).altitude > kStandardHorizon;
-    stops.push_back({0, up ? light : night});
+    stops.push_back({0, day.starts_light ? light : night});
     add(day.sun.astronomical_dawn, 0, night);
     add(day.sun.sunrise, 0, glow);
     add(day.sun.sunrise, 3000, light);
@@ -785,7 +865,7 @@ void show_timeline(ImDrawList* list, ImVec2 corner, float width) {
     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     if (ImGui::IsItemActive()) {
         double fraction = std::clamp((ImGui::GetIO().MousePos.x - corner.x) / width, 0.0f, 1.0f);
-        selected_time = day.start + std::min(std::floor(fraction * 1440) * 60, kDay - 60);
+        wanted.time = day.start + std::min(std::floor(fraction * 1440) * 60, kDay - 60);
         live = false;
     }
     float x = corner.x + float((selected_time - day.start) / kDay) * width;
@@ -943,7 +1023,7 @@ void toggle_mode(MapView& map) {
     forget_touch();
     if (mode == Mode::Sky) {
         mode = Mode::Select;
-        map.fly_to(spot.location.latitude, spot.location.longitude, 28);
+        map.fly_to(wanted.spot.location.latitude, wanted.spot.location.longitude, 28);
     } else {
         mode = Mode::Sky;
         map.show_world();
@@ -1061,13 +1141,13 @@ void show_settings() {
     };
     Method next;
     float y = origin.y, right = origin.y;
-    next.asr = Asr(group(origin.x, y, "İkindi vakti", "", asr, 2, int(method.asr)));
+    next.asr = Asr(group(origin.x, y, "İkindi vakti", "", asr, 2, int(wanted.method.asr)));
     if (!beside) right = y + 12;
     next.high_latitude = HighLatitude(group(origin.x + (beside ? width + 20 : 0), right, "Yüksek enlemler", "44,4° enleminin ötesinde geçerlidir",
-                                            high, 4, int(method.high_latitude)));
+                                            high, 4, int(wanted.method.high_latitude)));
     ImGui::SetCursorScreenPos(origin);
     ImGui::Dummy(ImVec2(beside ? 2 * width + 20 : width, std::max(y, right) - origin.y));
-    if (!(next == method)) choose_method(next);
+    if (!(next == wanted.method)) choose_method(next);
 }
 
 // Ayar simgesi: üç kaydırma çubuğu
@@ -1202,7 +1282,7 @@ void show_zoom(MapView& map) {
 
 char query[96] = "";
 std::string last_query;
-std::vector<const Place*> found;
+std::vector<Place> found;
 bool query_replaced = false;  // yazıyı ekran klavyesi değiştirdi
 
 void show_search(const Places& places, const World& world, MapView& map) {
@@ -1240,13 +1320,14 @@ void show_search(const Places& places, const World& world, MapView& map) {
     ImGui::PopStyleColor();
     ImGui::PopStyleVar();
     if (last_query != query) found = places.search(query, limit), last_query = query;
-    const Place* chosen = enter && !found.empty() ? found[0] : nullptr;
+    std::optional<Place> chosen;
+    if (enter && !found.empty()) chosen = found[0];
     for (std::size_t i = 0; i < found.size(); ++i) {
-        const Place& place = *found[i];
+        const Place& place = found[i];
         ImVec2 row(low.x + 8, low.y + 54 + i * 50.0f);
         ImGui::SetCursorScreenPos(row);
         ImGui::PushID(int(i));
-        if (tap_area("sonuc", row, ImVec2(size.x - 16, 48), hovered)) chosen = &place;
+        if (tap_area("sonuc", row, ImVec2(size.x - 16, 48), hovered)) chosen = place;
         if (hovered) list->AddRectFilled(row, ImVec2(row.x + size.x - 16, row.y + 48), kHover, 8);
         ImGui::PopID();
         std::string name(place.name), detail(place.region);
@@ -1266,7 +1347,7 @@ void show_search(const Places& places, const World& world, MapView& map) {
     if (query[0] == 0) found.clear(), last_query.clear();
 }
 
-void render(const Places& places, const World& world, MapView& map) {
+void render(const Places& places, const World& world, MapView& map, Worker& worker) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     arrange(display);
     // Tıklanınca panellerin önüne geçmemeli.
@@ -1279,7 +1360,7 @@ void render(const Places& places, const World& world, MapView& map) {
     if (click && mode == Mode::Select) {
         choose_spot(describe(places, world, click->latitude, click->longitude, click->place));
     }
-    update(map.pixels_per_degree());
+    update(worker, map.pixels_per_degree());
     map.draw_land(list);
     if (mode == Mode::Sky) {
         draw_sky(list, map);
@@ -1289,7 +1370,7 @@ void render(const Places& places, const World& world, MapView& map) {
         draw_pin(list, map, false);
         if (map.hovered() && !touching() && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
             const double latitude = map.mouse_latitude(), longitude = map.mouse_longitude();
-            Spot here = describe(places, world, latitude, longitude, nullptr);
+            Spot here = describe(places, world, latitude, longitude, {});
             ImGui::PushFont(fonts.small);
             ImGui::SetTooltip("%s\n%s", name_text(here).c_str(), here.detail.c_str());
             ImGui::PopFont();
@@ -1346,17 +1427,12 @@ void set_style() {
 }  // namespace
 
 struct App::Data {
-    // Yerler, dünya okunup boyanırken arka planda okunur.
-    explicit Data(const Host& host)
-        : places_(std::async(std::launch::async, [&] { return std::make_unique<Places>(host.read_file("data/places.tsv")); })),
-          world(host.read_file("data/map.bin"), host.read_file("data/elevation.bin")),
-          pixels(MapView::paint(world, host.map_width)),
-          places(places_.get()),
-          map(*places, world, [read = host.read_file] { return std::make_unique<const Borders>(read("data/borders.bin")); }) {}
-    std::future<std::unique_ptr<Places>> places_;
+    Data(const Host& host, Worker& worker)
+        : places(host.file("data/places.bin")), world(host.file("data/map.bin"), host.file("data/elevation.bin")),
+          borders(host.file("data/borders.bin")), map(places, world, borders, worker) {}
+    const Places places;
     const World world;
-    std::vector<ImU32> pixels;  // ekran kartına yüklenince boşalır
-    const std::unique_ptr<const Places> places;
+    const Borders borders;
     MapView map;
 };
 
@@ -1364,30 +1440,37 @@ App::App(Host host) : host_(std::move(host)) {
     settings_folder = host_.settings;
     set_style();
     load_fonts(host_.font, host_.density);
+    loading_ = worker_.start([this] {
+        zones = ZoneList(std::string(host_.file("data/zones.tsv")));
+        data_ = std::make_unique<Data>(host_, worker_);
+        calculator = std::make_shared<SceneCalculator>();
+        restore_spot(data_->places, data_->world);
+        wanted.time = double(std::time(nullptr));
+        shown = calculator->calculate(wanted);
+        wanted.changed = false;
+        return MapView::paint(data_->world, host_.map_width);
+    });
 }
 
 App::~App() {  // Android aynı süreçte yeniden başlatabilir
     mode = Mode::Sky, live = true, show_periods = false, calendar_open = settings_open = close_popup = false;
     query[0] = 0, last_query.clear(), found.clear();
+    calculating = {};
 }
 
-void App::load() {
-    if (data_) {  // bağlam kayboldu; yalnız resimler gerekir
-        data_->pixels = MapView::paint(data_->world, host_.map_width);
-    } else {
-        zones = ZoneList(host_.read_file("data/zones.tsv"));
-        auto data = std::make_unique<Data>(host_);
-        restore_spot(*data->places, data->world);
-        data_ = std::move(data);
-    }
-}
-
-void App::create_graphics() {
+bool App::prepare() {
+    if (!arrived(loading_)) return false;
+    const std::vector<ImU32> pixels = loading_.get();
     load_gl(host_.gl);
     pack_font_texture();
-    data_->map.upload(data_->pixels);
-    std::vector<ImU32>().swap(data_->pixels);
-    ready_ = true;
+    data_->map.upload(pixels);
+    return ready_ = true;
+}
+
+void App::lose_graphics() {
+    if (!ready_) return;  // daha hiçbir şey yüklenmedi
+    ready_ = false;
+    loading_ = worker_.start([this] { return MapView::paint(data_->world, host_.map_width); });
 }
 
 void App::hide() {
@@ -1402,9 +1485,11 @@ void App::frame() {
         text(ImGui::GetBackgroundDrawList(), fonts.large, ImVec2(size.x / 2, size.y / 2 - 20), kDim, "Vakit", 0.5f);
         return;
     }
+    // Beklemeden, art arda çizilirken gelen girdi de birkaç kare ister; yoksa sonucu bir sonraki saniyeye kalır.
+    if (ImGuiContext& g = *ImGui::GetCurrentContext(); g.InputEventsTrail.Size > 0 || g.InputEventsQueue.Size > 0) busy_ = 5;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) back();
     tooltip_open = false;
-    render(*data_->places, data_->world, data_->map);
+    render(data_->places, data_->world, data_->map, worker_);
 }
 
 void App::pinch(float x, float y, float ratio, float dx, float dy) {
@@ -1433,7 +1518,7 @@ bool App::back() {
 double App::wait() {
     if (!ready_) return 0.05;
     // Boştayken yalnız saniye değişince çizilir.
-    if (busy_ <= 0 && !data_->map.moving() && !data_->map.painting()) {
+    if (busy_ <= 0 && !data_->map.moving() && !data_->map.painting() && !calculating.valid()) {
         if (ImGui::GetIO().WantTextInput) return 0.25;  // yazı imleci yanıp söner
         if (!live) return 60;  // seçilen an durur, hiçbir şey değişmez
         const double time = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();

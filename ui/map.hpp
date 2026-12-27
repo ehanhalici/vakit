@@ -1,15 +1,16 @@
-// Dünya haritası (eşit aralıklı izdüşüm): kaydırma, yakınlaştırma, arazi, sınırlar,
-// yer adları, gece ve vakit örtüsü. ImGui çizim listesine çizer.
+// Dünya haritası: arazi, sınırlar, yer adları, gece ve vakit örtüsü. ImGui çizim listesine çizer; nereyi
+// gösterdiğini Camera bilir, uzun süren boyamaları Worker yapar.
 #pragma once
 
-#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
 #include <vector>
 
+#include "camera.hpp"
 #include "gl.hpp"
 #include "imgui.h"
+#include "worker.hpp"
 #include "../src/places.hpp"
 #include "../src/prayer.hpp"
 
@@ -17,12 +18,12 @@ class MapView {
 public:
     struct Click {
         double latitude, longitude;
-        const vakit::Place* place;  // adı görünen bir yere tıklandıysa
+        std::optional<vakit::Place> place;  // adı görünen bir yere tıklandıysa
     };
 
-    using ReadBorders = std::function<std::unique_ptr<const vakit::Borders>()>;
-    // `read_borders`, ilk yakınlaşmada başka iş parçacığında çağrılır.
-    MapView(const vakit::Places& places, const vakit::World& world, ReadBorders read_borders);
+    // Verilenler haritadan ve işçinin son işinden uzun yaşamalı.
+    MapView(const vakit::Places& places, const vakit::World& world, const vakit::Borders& borders, Worker& worker);
+    ~MapView();
 
     // Dünya dokusunu belleğe boyar; uzun sürer, GL kullanmaz. `width` 4320 veya 2160 piksel.
     static std::vector<ImU32> paint(const vakit::World& world, int width);
@@ -32,18 +33,14 @@ public:
     void release();
 
     // Bütün dünyayı gösterir; geçiş yumuşaktır.
-    void show_world();
-    void fly_to(double latitude, double longitude, float pixels_per_degree);
+    void show_world() { camera_.show_world(); }
+    void fly_to(double latitude, double longitude, double scale) { camera_.fly_to(latitude, longitude, scale); }  // scale: dp / derece
+    void zoom(double factor) { camera_.zoom(factor); }  // ortadaki noktaya
+    void pinch(ImVec2 center, double ratio, ImVec2 pan) { camera_.pinch({center.x, center.y}, ratio, {pan.x, pan.y}); }
 
-    // Geçerli pencerenin tamamına yerleşir; fareyi işler. `center`, panellerin
-    // örtmediği alandır. Bütün dünya gösterilirken ortada `latitude` enlemi durur; sığıyorsa
-    // ekvator. `cover` ise kutupların ötesinde boşluk kalmayacak kadar yakındır.
-    // Tıklama varsa döner.
+    // Geçerli pencerenin tamamına yerleşir; fareyi işler. `center`, panellerin örtmediği alandır;
+    // `latitude` ile `cover` için bkz. Camera::place. Tıklama varsa döner.
     std::optional<Click> update(ImVec2 center_min, ImVec2 center_max, double latitude, bool cover);
-    // Ortadaki noktaya yakınlaşır (factor > 1) veya uzaklaşır.
-    void zoom(double factor);
-    // İki parmak: ortaları `center`'a `pan` kadar kayarak geldi, araları `ratio` katına çıktı.
-    void pinch(ImVec2 center, double ratio, ImVec2 pan);
 
     void draw_land(ImDrawList* list);
     void draw_night(ImDrawList* list, const vakit::Location& subsolar);
@@ -57,72 +54,59 @@ public:
 
     // En yakın dünya kopyasındaki ekran noktası.
     ImVec2 screen(double latitude, double longitude) const;
-    // Geçiş sürüyor; art arda çizmek gerekir.
-    bool moving() const;
+    // Görünüm değişiyor; art arda çizmek gerekir.
+    bool moving() const { return camera_.moving(); }
     // Arka planda hazırlananlar bekleniyor.
     bool painting() const { return painting_.valid() || detail_loading_.valid(); }
-    double pixels_per_degree() const { return view_.scale * density_; }
+    double pixels_per_degree() const { return camera_.frame().view.scale * camera_.frame().density; }
     bool hovered() const { return hovered_; }
-    double mouse_latitude() const;
-    double mouse_longitude() const;
+    double mouse_latitude() const { return camera_.frame().latitude_at(ImGui::GetIO().MousePos.y); }
+    double mouse_longitude() const { return camera_.frame().longitude_at(ImGui::GetIO().MousePos.x); }
 
 private:
-    struct View {
-        double latitude = 0, longitude = 0, scale = 0;  // scale: piksel / derece
-        bool operator==(const View& o) const { return latitude == o.latitude && longitude == o.longitude && scale == o.scale; }
-    };
-    // Haritanın ekrandaki yeri; yer değişmeden yalnız `view` kayıyorsa çizilmiş katman da kaydırılır.
-    struct Frame {
-        View view;
-        ImVec2 origin, size, middle, area;
-        double density = 0;
-        bool detailed = false;
-        bool same_place(const Frame& o) const;
-    };
-    // Yalnız yakında gereken, büyük veriler
+    // Yalnız yakında gereken dokular. Kıyı orada çizgiden kesilir; kara ve su ayrı durur.
     struct Detail {
-        std::unique_ptr<const vakit::Borders> borders;
-        std::vector<ImU32> ground, water;  // ekran kartına yüklenince boşalır
+        std::vector<ImU32> ground;
+        std::vector<unsigned char> depth;  // sığ suyun üstüne binen koyuluk
     };
-    struct Label {
-        const vakit::Place* place;
-        ImVec2 point;
-    };
+    class PeriodPainter;
 
-    void clamp(View& view) const;
-    void draw_texture(ImDrawList* list, unsigned texture, double shift = 0) const;
     void load_detail();
-    void paint_land(ImDrawList* list);
-    bool update_layer(const Frame& frame);
-    void draw_ground(ImDrawList* list);
-    std::vector<ImU32> paint_periods(double midnight, const vakit::Method& method);
-    void cut_rows(vakit::Borders::Kind kind, std::vector<std::vector<float>>& rows) const;
-    void draw_line(ImDrawList* list, const vakit::Borders::Line& line, ImU32 color, float width) const;
-    void find_labels(ImFont* font);
+    void load_periods();
+    bool update_layer(const Frame& shown);
+    void paint_land(ImDrawList* list, const Frame& f);
+    void draw_ground(ImDrawList* list, const Frame& f);
+    void cut_rows(const Frame& f, vakit::Borders::Kind kind, std::vector<std::vector<float>>& rows) const;
+    void find_labels(const Frame& f, ImFont* font);
 
     const vakit::Places& places_;
     const vakit::World& world_;
-    unsigned world_texture_ = 0, ground_ = 0, water_ = 0, night_ = 0, periods_ = 0;
-    View view_, target_;
-    ImVec2 origin_, size_, middle_, area_;  // pencere ve görünen alan, dp
-    double west_ = 0, east_ = 0, north_ = 0, south_ = 0;  // çizilen aralık, derece
-    double density_ = 1;                    // dp başına piksel
-    bool whole_world_ = true, hovered_ = false;
-    std::vector<ImVec2> positions_;  // bütün yerlerin boylamı ve enlemi; görünmeyenler hızla elenir
-    std::vector<Label> labels_;
-    std::vector<std::vector<float>> coast_cuts_, lake_cuts_;  // satır başına kesişim boylamları
-    double night_latitude_ = 1e9;
-    ReadBorders read_borders_;
-    Detail detail_;
+    const vakit::Borders& borders_;
+    Worker& worker_;
+    Camera camera_;
+    bool hovered_ = false;
+    unsigned world_texture_ = 0, ground_ = 0, depth_ = 0, night_ = 0, periods_ = 0;
     std::future<Detail> detail_loading_;
-    // Kara ve sınırlar on binlerce noktadır. Görünenden geniş bir katmana bir kez çizilir.
-    Canvas layer_;
-    std::unique_ptr<ImDrawList> layer_list_;
-    Frame layer_frame_, last_frame_;  // katmanın ve bir önceki karenin yeri
-    ImVec2 layer_low_, layer_size_;   // katmanın köşesi ve boyu, dp
+
+    // Kara ve sınırlar on binlerce noktadır. Görünenden geniş bir yüzeye bir kez çizilir (bkz. Camera::new_layer).
+    Canvas canvas_;
+    std::unique_ptr<ImDrawList> canvas_list_;
+    Frame layer_;            // yüzeydeki resmin yeri
+    Frame layered_, last_;  // resim çizilirken ve bir önceki karede görünen
+    std::vector<std::vector<float>> coast_cuts_, lake_cuts_;  // satır başına kesişim boylamları
+
+    std::vector<vakit::Place> labels_;  // adı yazılan yerler
+    Frame labelled_;            // labels_ bu alan için seçildi
+    bool labels_wide_ = false;  // görünenden geniş mi?
+    std::vector<int> visible_;  // find_labels'ın geçici listesi; belleği yeniden kullanılır
+
+    double night_latitude_ = 1e9;           // gece dokusu bu mevsim içindir
+    vakit::Location horizon_sun_;           // horizon_ bu tepe noktası içindir
+    std::vector<vakit::Location> horizon_;  // Güneş'in doğduğu ve battığı çizgi
+
+    const std::shared_ptr<PeriodPainter> painter_;  // yalnız arka plandaki işler kullanır
+    std::future<std::vector<ImU32>> painting_;
     double periods_day_ = 0, painting_day_ = 0;  // vakit dokusunun ve boyanmakta olanın günü
-    vakit::Method periods_method_, painting_method_, calendars_method_;
+    vakit::Method periods_method_, painting_method_;
     bool periods_ready_ = false;
-    std::vector<vakit::PrayerCalendar> calendars_;  // dokunun her satırının enlemi için
-    std::future<std::vector<ImU32>> painting_;  // calendars_'ı kullanır; ondan önce yok edilmeli
 };

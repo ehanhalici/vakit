@@ -4,10 +4,12 @@
 #include <chrono>
 #include <cfloat>
 #include <cmath>
-#include <future>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -25,21 +27,18 @@ void log_error(const char* what) { __android_log_print(ANDROID_LOG_ERROR, "vakit
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-// data/ klasörü pakete kök olarak girer.
-std::string read_asset(AAssetManager* assets, const char* name) {
+// data/ klasörü pakete kök olarak girer. .bin dosyaları pakette sıkıştırılmaz (build.gradle.kts): belleğe
+// okunmaz, paketin kendisi eşlenir. Etkinlik aynı süreçte yeniden başlayabilir; dosyalar hep açık kalır.
+std::string_view map_asset(AAssetManager* assets, const char* name) {
+    static std::mutex mutex;
+    static std::map<std::string, std::string_view> known;
+    const std::lock_guard<std::mutex> lock(mutex);
     const std::string path = std::string(name).substr(std::string("data/").size());
-    AAsset* asset = AAssetManager_open(assets, path.c_str(), AASSET_MODE_STREAMING);
-    if (!asset) throw std::runtime_error(path + " okunamadı");
-    std::string content(std::size_t(AAsset_getLength64(asset)), 0);
-    std::size_t size = 0;
-    while (size < content.size()) {
-        const int count = AAsset_read(asset, &content[size], content.size() - size);
-        if (count <= 0) break;
-        size += std::size_t(count);
-    }
-    AAsset_close(asset);
-    if (size != content.size()) throw std::runtime_error(path + " okunamadı");
-    return content;
+    if (const auto found = known.find(path); found != known.end()) return found->second;
+    AAsset* asset = AAssetManager_open(assets, path.c_str(), AASSET_MODE_BUFFER);
+    const void* data = asset ? AAsset_getBuffer(asset) : nullptr;
+    if (!data) throw std::runtime_error(path + " okunamadı");
+    return known[path] = {static_cast<const char*>(data), std::size_t(AAsset_getLength64(asset))};
 }
 
 // Bağlam uygulama boyunca yaşar; arka plana gidince yalnız yüzey bırakılır.
@@ -113,14 +112,13 @@ public:
         io.MouseDoubleClickMaxDist = 24;  // parmak iki kez aynı noktaya değmez
 
         Host host;
-        host.read_file = [assets = android->activity->assetManager](const char* name) { return read_asset(assets, name); };
+        host.file = [assets = android->activity->assetManager](const char* name) { return map_asset(assets, name); };
         host.font = "/system/fonts/Roboto-Regular.ttf";
         host.settings = android->activity->internalDataPath;
         host.density = density_;
         host.map_width = 2160;  // telefonun ekranına yeter; boyaması ve belleği dörtte bir
         host.gl = eglGetProcAddress;
         app_ = std::make_unique<App>(host);
-        load();
 
         android->userData = this;
         android->onAppCmd = [](android_app* a, int32_t command) { static_cast<Program*>(a->userData)->on_command(command); };
@@ -128,7 +126,6 @@ public:
                                       IME_ACTION_SEARCH, IME_FLAG_NO_FULLSCREEN);
     }
     ~Program() {
-        if (loading_.valid()) loading_.wait();
         app_.reset();
         if (renderer_) ImGui_ImplOpenGL3_Shutdown();
         ImGui::DestroyContext();
@@ -143,21 +140,12 @@ public:
             bool event = poll(wait);
             event = handle_input() || event;
             if (wait != 0) app_->woke(event);
-            if (loading_.valid() && screen_.visible() && loading_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                loading_.get();
-                app_->create_graphics();
-                __android_log_print(ANDROID_LOG_INFO, "vakit", "hazır: %.2f s", now() - started_);
-            }
+            if (screen_.visible() && app_->prepare()) __android_log_print(ANDROID_LOG_INFO, "vakit", "hazır: %.2f s", now() - started_);
             if (screen_.visible() && !android_->destroyRequested) draw();
         }
     }
 
 private:
-    void load() {
-        started_ = now();
-        loading_ = std::async(std::launch::async, [this] { app_->load(); });
-    }
-
     // En çok `wait` saniye bekler (-1: süresiz); olay geldiyse true.
     bool poll(double wait) {
         bool event = false;
@@ -312,18 +300,16 @@ private:
         if (!screen_.show()) {
             ImGui_ImplOpenGL3_Shutdown();
             ImGui_ImplOpenGL3_Init("#version 300 es");
-            app_->lose_graphics();
-            load();
+            app_->lose_graphics(), started_ = now();
         }
     }
 
     android_app* android_;
     Screen screen_;
     std::unique_ptr<App> app_;
-    std::future<void> loading_;
     float density_ = 1;
     bool renderer_ = false;
-    double started_ = 0, last_frame_ = 0;
+    double started_ = now(), last_frame_ = 0;
     // Dokunma
     bool gesture_ = false, tracking_ = false;
     ImVec2 center_;

@@ -1,26 +1,30 @@
 // Vakit'in arayüzü. Bütün hesap src/ içindedir; burası yalnız gösterir ve pencereyi, olayları,
 // dosyaları tanımaz: onları giriş noktası sağlar.
 //
-// Kullanım: ImGui bağlamı kurulur, App oluşturulur, load() (istenirse başka iş parçacığında)
-// ve ardından GL bağlamında create_graphics() çağrılır. Sonra her karede, ImGui::NewFrame() ile
-// ImGui::Render() arasında frame().
+// Kullanım: ImGui bağlamı kurulur, App oluşturulur; veriler arka planda yüklenir. Sonra her karede GL bağlamında
+// önce prepare(), ardından ImGui::NewFrame() ile ImGui::Render() arasında frame().
+//
+// İki iş parçacığı vardır: bu işlevlerin çağrıldığı arayüz ve uzun hesaplarla boyamaları yapan Worker.
 #pragma once
 
+#include <future>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "host.hpp"
+#include "worker.hpp"
 
 class App {
 public:
     explicit App(Host host);
     ~App();
 
-    void load();             // verileri okur, haritayı boyar; GL kullanmaz, uzun sürer
-    void create_graphics();  // boyananları ekran kartına yükler
-    void hide();             // pencere görünmüyor; bağlam gitmeden çağrılır, bellek bırakılır
-    void lose_graphics() { ready_ = false; }  // GL bağlamı gitti; load() ve create_graphics() yeniden gerekir
-    void frame();            // create_graphics() çağrılana dek bekleme ekranı
+    // Yükleme bittiyse resimleri ekran kartına koyar; yalnız o anda true. Yükleme hatası buradan fırlatılır.
+    bool prepare();
+    void frame();          // yükleme sürerken bekleme ekranı
+    void hide();           // pencere görünmüyor; bağlam gitmeden çağrılır, bellek bırakılır
+    void lose_graphics();  // GL bağlamı kayboldu, yenisi kuruldu
 
     // Açık takvimi, ayarları veya yer seçimini kapatır; kapatacak bir şey yoksa false.
     bool back();
@@ -42,6 +46,8 @@ private:
     struct Data;
     Host host_;
     std::unique_ptr<Data> data_;
+    std::future<std::vector<unsigned>> loading_;  // boyanmış dünya
     bool ready_ = false;
-    int busy_ = 0;  // art arda çizilecek kare; ImGui'nin yerleşmesi birkaç kare alır
+    int busy_ = 0;   // art arda çizilecek kare; ImGui'nin yerleşmesi birkaç kare alır
+    Worker worker_;  // sonda: önce o durur, işleri yukarıdakileri kullanır
 };
