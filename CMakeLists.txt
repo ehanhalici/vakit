@@ -52,7 +52,7 @@ if(ANDROID)
   target_link_libraries(imgui PUBLIC GLESv3)
 endif()
 
-add_library(vakit_ui STATIC ui/app.cpp ui/camera.cpp ui/gl.cpp ui/map.cpp ui/scene.cpp)
+add_library(vakit_ui STATIC ui/app.cpp ui/camera.cpp ui/gl.cpp ui/map.cpp ui/scene.cpp ui/text.cpp)
 target_compile_options(vakit_ui PRIVATE -Wall)
 target_link_libraries(vakit_ui PUBLIC vakit_core imgui)
 
@@ -66,8 +66,8 @@ else()
   add_executable(main desktop/main.cpp imgui/backends/imgui_impl_glfw.cpp)
   target_compile_options(main PRIVATE -Wall)
   target_link_libraries(main PRIVATE vakit_ui ${CMAKE_DL_LIBS})
-  # data/ programın yanında aranır.
-  if(VAKIT_CHECK)
+  # data/ programın yanında aranır. ./main hep yayın derlemesidir; öbürleri kendi klasöründe kalır.
+  if(VAKIT_CHECK OR CMAKE_BUILD_TYPE STREQUAL "Debug")
     file(CREATE_LINK ${CMAKE_SOURCE_DIR}/data ${CMAKE_BINARY_DIR}/data SYMBOLIC)
   else()
     set_target_properties(main PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR})
@@ -76,7 +76,7 @@ endif()
 
 # --- Testler: check hedefi hepsini çalıştırır ---
 add_custom_target(check)
-foreach(name settings timezone places sun moon hijri prayer diyanet widget camera worker scene)
+foreach(name settings timezone places sun moon hijri prayer diyanet widget camera worker scene text)
   add_executable(test_${name} EXCLUDE_FROM_ALL tests/test_${name}.cpp)
   target_compile_options(test_${name} PRIVATE -Wall -Wextra)
   target_link_libraries(test_${name} PRIVATE vakit_core)
@@ -85,6 +85,8 @@ foreach(name settings timezone places sun moon hijri prayer diyanet widget camer
 endforeach()
 target_sources(test_camera PRIVATE ui/camera.cpp)
 target_sources(test_scene PRIVATE ui/scene.cpp)
+target_sources(test_text PRIVATE ui/text.cpp)
+target_include_directories(test_text SYSTEM PRIVATE imgui)
 
 # src/moon_data.inc depoda durur; yalnız yeniden üretmek için (önce tools/fetch_moon_vectors.py).
 add_executable(build_moon EXCLUDE_FROM_ALL tools/build_moon.cpp)

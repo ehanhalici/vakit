@@ -5,8 +5,9 @@ PC = build/pc
 ANDROID_RUN = $(if $(ANDROID_NDK_ROOT),sh -c,nix-shell android/shell.nix --run)
 GRADLE = gradle -p android --project-cache-dir ../build/android/.gradle
 APK = build/android/gradle/outputs/apk/debug/vakit-debug.apk
+RELEASE_APK = build/android/gradle/outputs/apk/release/vakit-release.apk
 
-.PHONY: all main run test moon-data data clean android android-install android-release benchmark benchmark-pc profile profile-pc analyze
+.PHONY: all main run test moon-data data clean android android-apk android-install android-release benchmark benchmark-pc profile profile-pc analyze
 
 all: main
 
@@ -40,6 +41,11 @@ android:
 android-install: android
 	$(ANDROID_RUN) 'adb install -r $(APK)'
 
+# Yayınlanan paket: küçültülmüş, hata ayıklamaya kapalı
+android-apk:
+	$(ANDROID_RUN) '$(GRADLE) :assembleRelease'
+	@echo "Hazır: $(RELEASE_APK)"
+
 # Bağlı telefonda CPU, güç ve bellek ölçümü; seçenekler tools/benchmark.py'de (ARGS=--quick)
 benchmark: android $(PC)/Makefile
 	+cmake --build $(PC) --target test_widget
@@ -50,7 +56,7 @@ benchmark-pc: main
 	nix-shell tools/shell.nix --run 'python3 tools/play.py $(ARGS)'
 
 # Gizli hataları arar: iş parçacığı yarışı, bellek, sıfıra bölme (tools/analyze.py)
-TESTS = $(addprefix test_,settings timezone places sun moon hijri prayer diyanet widget camera worker scene)
+TESTS = $(addprefix test_,settings timezone places sun moon hijri prayer diyanet widget camera worker scene text)
 analyze: $(PC)/Makefile
 	nix-shell --run 'for c in memory thread; do (cmake -S . -B build/$$c -DVAKIT_CHECK=$$c >/dev/null && cmake --build build/$$c -j8 --target main $(TESTS)) & done; wait'
 	nix-shell tools/shell.nix --run 'python3 tools/analyze.py'
@@ -63,7 +69,7 @@ profile-pc:
 profile: android
 	$(ANDROID_RUN) '$(GRADLE) :benchmark:assembleDebug && python3 tools/benchmark.py --profile $(ARGS)'
 
-# Play paketi; android/keystore.properties varsa imzalanır
+# Play paketi; imzası için android/keystore.properties gerekir
 android-release:
 	$(ANDROID_RUN) '$(GRADLE) :bundleRelease'
 

@@ -43,7 +43,8 @@ struct ReligiousDay {
 // Seçilen yere ve güne bağlı sonuçlar
 struct Day {
     vakit::Date date;
-    double start, offset;  // yerel gece yarısı; UTC farkı, saniye
+    double start, end;  // yerel gece yarıları; saatin değiştiği gün 23 veya 25 saattir
+    double offset;      // öğledeki UTC farkı, saniye
     vakit::SunEvents sun;
     std::optional<vakit::PrayerTimes> diyanet, tomorrow, yesterday;
     ReligiousDay religious[3];  // önceki, bu ve sonraki gün

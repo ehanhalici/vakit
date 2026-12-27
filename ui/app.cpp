@@ -14,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -29,6 +28,7 @@
 #include "../src/timezone.hpp"
 #include "map.hpp"
 #include "scene.hpp"
+#include "text.hpp"
 
 using namespace vakit;
 
@@ -241,7 +241,7 @@ Spot describe(const Places& places, const World& world, double latitude, double 
     result.country = place.country;
     result.exact_elevation = distance <= kNearKm;
     if (result.exact_elevation) result.location.elevation = place.location.elevation;
-    else if (country) result.location.elevation = world.elevation(latitude, longitude);
+    else if (country) result.location.elevation = land_elevation(world, place, latitude, longitude);
     return result;
 }
 
@@ -636,12 +636,13 @@ void draw_shade(ImDrawList* list) {
 // Günün 24 saati; renk göğün o saatteki hâli. Sürüklenince zaman değişir.
 void show_timeline(ImDrawList* list, ImVec2 corner, float width) {
     const float height = 6;
+    const double length = day.end - day.start;
     std::vector<std::pair<float, ImU32>> stops;
     const ImU32 night = IM_COL32(35, 42, 56, 255), glow = IM_COL32(172, 124, 88, 255), light = IM_COL32(124, 146, 166, 255);
     auto add = [&](const SunEvent& event, double shift, ImU32 color) {
         if (event.status == EventStatus::Occurs) {
             float previous = stops.empty() ? 0 : stops.back().first;
-            stops.push_back({std::clamp(float((event.time + shift - day.start) / kDay), previous, 1.0f), color});
+            stops.push_back({std::clamp(float((event.time + shift - day.start) / length), previous, 1.0f), color});
         }
     };
     stops.push_back({0, day.starts_light ? light : night});
@@ -660,9 +661,10 @@ void show_timeline(ImDrawList* list, ImVec2 corner, float width) {
     if (day.diyanet) {
         // Vakitler görünümünde çubuk haritanın renklerini alır; öbür zaman yalnız kerahatler kırmızıdır.
         const PrayerTimes& t = *day.diyanet;
-        // Yazın kuzeyde yatsı gece yarısını aşar; o zaman günün başı hâlâ akşamdır.
-        const double starts[] = {day.start, std::max(day.start, t.yatsi - kDay), t.imsak, t.gunes, t.israk, t.istiva, t.ogle, t.ikindi, t.isfirar, t.aksam, t.yatsi, day.start + kDay};
-        auto position = [&](double time) { return corner.x + width * float(std::clamp((time - day.start) / kDay, 0.0, 1.0)); };
+        // Yazın kuzeyde akşam ve yatsı gece yarısını aşar, günün başı hâlâ dünün vaktidir; imsak da ondan önce girebilir.
+        auto late = [&](double time) { return std::max(day.start, time - kDay); };
+        const double starts[] = {day.start, late(t.isfirar), late(t.aksam), late(t.yatsi), t.imsak, t.gunes, t.israk, t.istiva, t.ogle, t.ikindi, t.isfirar, t.aksam, t.yatsi, t.imsak + kDay, day.end};
+        auto position = [&](double time) { return corner.x + width * float(std::clamp((time - day.start) / length, 0.0, 1.0)); };
         for (std::size_t i = 0; i + 1 < std::size(starts); ++i) {
             const Period period = period_at(t, starts[i]);
             const bool kerahat = period == Period::GunesKerahati || period == Period::OgleKerahati || period == Period::IkindiKerahati;
@@ -673,7 +675,7 @@ void show_timeline(ImDrawList* list, ImVec2 corner, float width) {
         }
         if (coloring()) list->AddRect(corner, ImVec2(corner.x + width, corner.y + height), kLine);  // siyah yatsı da seçilsin
         for (const auto& prayer : kPrayers) {
-            float x = float(((*day.diyanet).*prayer.time - day.start) / kDay);
+            float x = float(((*day.diyanet).*prayer.time - day.start) / length);
             if (x >= 0 && x <= 1) {  // vakitler çubuğu böler
                 const float cut = std::round(corner.x + x * width);
                 list->AddRectFilled(ImVec2(cut - 1, corner.y), ImVec2(cut + 1, corner.y + height), kInk);
@@ -685,10 +687,10 @@ void show_timeline(ImDrawList* list, ImVec2 corner, float width) {
     if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
     if (ImGui::IsItemActive()) {
         double fraction = std::clamp((ImGui::GetIO().MousePos.x - corner.x) / width, 0.0f, 1.0f);
-        wanted.time = day.start + std::min(std::floor(fraction * 1440) * 60, kDay - 60);
+        wanted.time = day.start + std::min(std::floor(fraction * length / 60) * 60, length - 60);
         live = false;
     }
-    float x = corner.x + float((selected_time - day.start) / kDay) * width;
+    float x = corner.x + float((selected_time - day.start) / length) * width;
     list->AddCircleFilled(ImVec2(x, corner.y + height / 2), 10, kInk, 32);
     list->AddCircleFilled(ImVec2(x, corner.y + height / 2), 6.5f, live ? kAccent : kText, 32);
 
@@ -720,7 +722,9 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
     std::string kerahat;
     bool in_kerahat = false;
     const std::array<Kerahat, 3> kerahats = kerahats_of(times);
-    for (const Kerahat& k : kerahats) {
+    // Yüksek enlemde gece yarısından sonra da dünün ikindisi sürebilir.
+    const bool still_yesterday = day.yesterday && selected_time < day.yesterday->aksam;
+    for (const Kerahat& k : still_yesterday ? kerahats_of(*day.yesterday) : kerahats) {
         if (k.to <= k.from) continue;  // kutup yazında güneş hep yüksektir
         if (selected_time >= k.from && selected_time < k.to) in_kerahat = true, kerahat = "Kerahat " + duration_text(k.to - selected_time);
         else if (k.from != times.gunes && selected_time < k.from && k.from - selected_time <= kKerahatWarning) kerahat = "kerahate " + duration_text(k.from - selected_time);
@@ -832,21 +836,26 @@ std::string coordinate_text() {
 }
 
 // Uzun metni panele sığdırır.
-std::string fit(ImFont* font, std::string value, float width) {
-    if (font->CalcTextSizeA(font->FontSize, 1e6f, 0, value.c_str()).x <= width) return value;
-    while (!value.empty() && font->CalcTextSizeA(font->FontSize, 1e6f, 0, (value + "…").c_str()).x > width) {
-        do value.pop_back(); while (!value.empty() && (value.back() & 0xC0) == 0x80);  // UTF-8 devam baytı
-        if (!value.empty() && (value.back() & 0x80)) value.pop_back();
-    }
-    return value + "…";
+std::string fit(ImFont* font, const std::string& value, float width) {
+    return shorten(value, width, [font](const std::string& text) { return text_width(font, text); });
 }
 
-std::string elevation_text() { return format("%s%.0f m", spot.exact_elevation ? "" : "≈", spot.location.elevation); }
+std::string elevation_text() { return format("%s%ld m", spot.exact_elevation ? "" : "≈", std::lround(spot.location.elevation)); }
+
+// Yer araması
+char query[96] = "";
+std::string last_query;
+std::vector<Place> found;
+bool query_replaced = false;  // yazıyı ekran klavyesi değiştirdi
+bool search_opened = false;   // bu karede açılıyor
+
+void clear_search() { query[0] = 0, last_query.clear(), found.clear(); }
 
 void toggle_mode(MapView& map) {
     forget_touch();
     if (mode == Mode::Sky) {
         mode = Mode::Select;
+        clear_search(), search_opened = true;
         map.fly_to(wanted.spot.location.latitude, wanted.spot.location.longitude, 28);
     } else {
         mode = Mode::Sky;
@@ -1105,11 +1114,6 @@ void show_zoom(MapView& map) {
     ImGui::End();
 }
 
-char query[96] = "";
-std::string last_query;
-std::vector<Place> found;
-bool query_replaced = false;  // yazıyı ekran klavyesi değiştirdi
-
 void show_search(const Places& places, const World& world, MapView& map) {
     const float margin = layout.wide() ? 18 : kMargin, width = layout.tall() ? layout.display.x - 2 * margin : layout.display.x * 0.56f - 2 * margin;
     const std::size_t limit = std::size_t(std::clamp((layout.panel - margin - 70) / 50, 1.0f, 7.0f));
@@ -1131,12 +1135,8 @@ void show_search(const Places& places, const World& world, MapView& map) {
     ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
     ImGui::SetCursorPos(ImVec2(40, 0));
     ImGui::SetNextItemWidth(size.x - 92);
-    static Mode last_mode = Mode::Sky;
-    if (last_mode != mode) {
-        query[0] = 0;
-        if (layout.wide()) ImGui::SetKeyboardFocusHere();  // telefonda klavye haritayı kapatmasın
-    }
-    last_mode = mode;
+    if (search_opened && layout.wide()) ImGui::SetKeyboardFocusHere();  // telefonda klavye haritayı kapatmasın
+    search_opened = false;
     if (query_replaced) {  // kutu etkinken kendi kopyasını tutar
         if (ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetID("##ara"))) state->ReloadUserBufAndMoveToEnd();
         query_replaced = false;
@@ -1164,12 +1164,9 @@ void show_search(const Places& places, const World& world, MapView& map) {
     }
     ImGui::PopFont();
     ImGui::End();
-    if (chosen) {
-        choose_spot(describe(places, world, 0, 0, chosen));
-        query[0] = 0;
-    }
+    if (chosen) choose_spot(describe(places, world, 0, 0, chosen));
     if (chosen || close) toggle_mode(map);  // adıyla seçildiyse iş bitmiştir; haritadan seçerken açık kalır
-    if (query[0] == 0) found.clear(), last_query.clear();
+    if (query[0] == 0) clear_search();
 }
 
 void render(const Places& places, const World& world, MapView& map, Worker& worker) {
@@ -1217,8 +1214,8 @@ void render(const Places& places, const World& world, MapView& map, Worker& work
 void load_fonts(const std::string& path, float density) {
     static const ImWchar all[] = {0x20, 0x24F, 0x2B0, 0x36F, 0x400, 0x45F, 0x1E00, 0x1EFF, 0x2010, 0x2044, 0x2248, 0x2248, 0};
     static const ImWchar turkish[] = {0x20, 0x17F, 0x2010, 0x203A, 0x2248, 0x2248, 0};
-    const bool found = std::ifstream(path).good();
-    if (!found) std::fprintf(stderr, "vakit: sistemin yazı tipi bulunamadı, ImGui'ninki kullanılıyor\n");
+    const bool found = usable_font(path);
+    if (!found) std::fprintf(stderr, "vakit: sistemin yazı tipi okunamadı, ImGui'ninki kullanılıyor\n");
     auto load = [&](float size, const ImWchar* ranges) {
         ImFontAtlas* atlas = ImGui::GetIO().Fonts;
         ImFontConfig config;
@@ -1276,7 +1273,7 @@ App::App(Host host) : host_(std::move(host)) {
 
 App::~App() {  // Android aynı süreçte yeniden başlatabilir
     mode = Mode::Sky, live = true, show_periods = false, calendar_open = settings_open = close_popup = false;
-    query[0] = 0, last_query.clear(), found.clear();
+    clear_search(), search_opened = false;
     stage.forget();
 }
 

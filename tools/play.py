@@ -31,7 +31,7 @@ import threading
 import time
 
 import numpy
-from Xlib import X, display, protocol
+from Xlib import XK, X, display, protocol
 
 import stacks
 from benchmark import RESULTS, ROOT, number, table
@@ -141,6 +141,13 @@ class Window:
         time.sleep(hold)
         self.button(False)
 
+    def type(self, text):
+        for letter in text:
+            code = self.display.keysym_to_keycode(XK.string_to_keysym(letter))
+            for kind in (protocol.event.KeyPress, protocol.event.KeyRelease):
+                self.send(kind, detail=code)
+            time.sleep(0.05)
+
     def escape(self):
         for kind in (protocol.event.KeyPress, protocol.event.KeyRelease):
             self.send(kind, detail=9)
@@ -219,6 +226,24 @@ class Window:
                     return delay
             raise Frozen("dokunulmadığı hâlde sürekli çiziyor")
         return delay
+
+    def check_search(self):
+        """Yer seçimi her açılışta boş bir arama kutusuyla başlamalı ve yazılanı almalıdır."""
+        box, first = (52, 24, 330, 40), None
+        for _ in range(3):
+            self.click(60, self.panel + 32)
+            time.sleep(1.5 if CHECKED else 0.8)
+            empty = self.pixels(*box)
+            first = empty if first is None else first
+            if (numpy.abs(empty - first) > 40).mean() > 0.015:  # yanıp sönen imleç bunun beşte biridir
+                raise Frozen("arama kutusunda önceki yazı kalıyor")
+            self.type("rize")
+            self.until_change(box, empty, "arama kutusu yazılanı almıyor", 0.015)
+            time.sleep(1.5 if CHECKED else 0.5)
+            for _ in range(2):
+                self.escape()
+                time.sleep(0.3)
+            time.sleep(0.6)
 
     def report(self, reason):
         """Donmanın izini saklar: hareketler, görüntü, çağrı yığını."""
@@ -326,6 +351,7 @@ def play(window, seed, end, resize):
 
     actions = [periods] * 6 + [drag] * 4 + [wheel] * 3 + [double, place, place, timeline, days, calendar, settings] + ([shape, hide] if resize else [])
     count = 0
+    window.check_search()
     if CHECKED:
         tour()
     while time.time() < end:
@@ -444,7 +470,7 @@ def main():
     parser.add_argument("--seed", type=int, help="yalnız bu oyunu oynar")
     parser.add_argument("--profile", action="store_true", help="oynamadan, işlemci zamanını işlevlere böler")
     parser.add_argument("--checked", action="store_true", help="ölçmeden oynar; programın denetim bulgularını da hata sayar")
-    parser.add_argument("--program", type=pathlib.Path, default=ROOT / "main")
+    parser.add_argument("--program", type=lambda path: pathlib.Path(path).resolve(), default=ROOT / "main")
     options = parser.parse_args()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     begin = time.time()

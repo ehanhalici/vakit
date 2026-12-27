@@ -48,16 +48,32 @@ void test_day(const std::string& zones) {
     }
 }
 
+// Yüksek enlemde gecenin iki ucu başka günlere taşar.
+void test_midnight(const std::string& zones) {
+    const Method middle{Asr::Sani, HighLatitude::Middle};
+    // Yarının imsakı 23:40'ta girer.
+    const SavedPlace kazan{"Kazan", "RU", "Europe/Moscow", {55.79, 49.12, 0}, middle};
+    WidgetState s = widget_state(kazan, TimeZone(zones, kazan.zone), at({2027, 5, 6}, 23, 50, 10800));
+    check(s.current == 0 && s.next == 1 && s.clocks[0] == "23:40" && s.clocks[1] == s.next_clock, "Kazan 23:50: vakit %d, sıradaki %d, imsak %s", s.current, s.next, s.clocks[0].c_str());
+    s = widget_state(kazan, TimeZone(zones, kazan.zone), at({2027, 5, 6}, 23, 0, 10800));
+    check(s.current == 5 && s.next == 0 && s.next_clock == "23:40" && std::fabs(s.refresh - s.next_time) < 1, "Kazan 23:00: imsakta yenilenmeli");
+    // Dünün akşamı 00:38'de girer; o ana dek ikindinin kerahatidir.
+    const SavedPlace nome{"Nome", "US", "America/Nome", {64.5, -165.4, 0}, kUsualMethod};
+    s = widget_state(nome, TimeZone(zones, nome.zone), at({2027, 6, 20}, 0, 10, -8 * 3600));
+    check(s.current == 3 && s.next == 4 && s.in_kerahat && s.kerahat.find("– 00:38") != std::string::npos, "Nome 00:10: vakit %d, sıradaki %d, kerahat %s", s.current, s.next, s.kerahat.c_str());
+}
+
 // Bütün yıl, her enlemde: yenileme hep ileridedir, günde birkaç kez olur ve arada hiçbir şey değişmez.
 void test_refresh(const std::string& zones) {
-    const struct { double latitude, longitude; const char *country, *zone; } places[] = {
+    const struct { double latitude, longitude; const char *country, *zone; Method method = kUsualMethod; } places[] = {
         {41.01, 28.95, "TR", "Europe/Istanbul"}, {52.52, 13.4, "DE", "Europe/Berlin"}, {59.9, 30.3, "RU", "Europe/Moscow"},
         {69.65, 18.96, "NO", "Europe/Oslo"},     {85, 0, "", "Etc/GMT+0"},             {-33.87, 151.2, "AU", "Australia/Sydney"},
-        {21.4, 39.8, "SA", "Asia/Riyadh"},       {40.7, -74, "US", "America/New_York"}};
+        {21.4, 39.8, "SA", "Asia/Riyadh"},       {40.7, -74, "US", "America/New_York"},
+        {64.5, -165.4, "US", "America/Nome"},    {64.18, -51.7, "GL", "America/Nuuk"}, {55.79, 49.12, "RU", "Europe/Moscow", {Asr::Sani, HighLatitude::Middle}}};
     std::array<int, 12> istanbul{};
     parallel_for(std::size(places) * 12, [&](size_t i) {
         const auto& p = places[i / 12];
-        const SavedPlace place{"", p.country, p.zone, {p.latitude, p.longitude, 0}};
+        const SavedPlace place{"", p.country, p.zone, {p.latitude, p.longitude, 0}, p.method};
         const TimeZone zone(zones, p.zone);
         const double start = unix_time({2026, int(i % 12) + 1, 9}), end = start + 2 * 86400;
         int count = 0;
@@ -65,6 +81,7 @@ void test_refresh(const std::string& zones) {
             const WidgetState s = widget_state(place, zone, time);
             check(s.refresh > time, "%g ay %zu: yenileme ilerlemiyor", p.latitude, i % 12 + 1);
             if (!(s.refresh > time) || ++count > 40) break;
+            check(!(s.next_time <= time), "%g ay %zu: sıradaki vakit geçmişte", p.latitude, i % 12 + 1);
             check(std::isnan(s.next_time) || s.next_time >= s.refresh, "%g ay %zu: vakit yenilemeden önce giriyor", p.latitude, i % 12 + 1);
             if (count % 4 == 0) {
                 const WidgetState late = widget_state(place, zone, s.refresh - 1);
@@ -89,6 +106,7 @@ int main() {
     std::stringstream zones;
     zones << file.rdbuf();
     test_day(zones.str());
+    test_midnight(zones.str());
     test_refresh(zones.str());
     return report("test_widget");
 }

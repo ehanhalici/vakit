@@ -22,7 +22,7 @@ CHECKS = ",".join(["-*", "clang-analyzer-*", "concurrency-*", "bugprone-*", "cer
                    # Biçimle ilgili olanlar, ya da burada yanlış alarm verenler
                    "-concurrency-mt-unsafe", "-bugprone-easily-swappable-parameters", "-bugprone-narrowing-conversions",
                    "-bugprone-implicit-widening-of-multiplication-result"])
-TESTS = ["settings", "timezone", "places", "sun", "moon", "hijri", "prayer", "diyanet", "widget", "camera", "worker", "scene"]
+TESTS = ["settings", "timezone", "places", "sun", "moon", "hijri", "prayer", "diyanet", "widget", "camera", "worker", "scene", "text"]
 FOUND = re.compile(r"runtime error:|ERROR: AddressSanitizer|ERROR: LeakSanitizer|WARNING: ThreadSanitizer")
 
 

@@ -80,6 +80,11 @@ private:
     Span<char> text_;
 };
 
+class World;
+// Karadaki bir noktanın yaklaşık rakımı. Kıyıda ızgaranın ortalamasına deniz dibi karışır; sıfırın altına ancak
+// `near` yeri de altındaysa (Lut Gölü, Hollanda), onunki kadar iner.
+double land_elevation(const World& world, const Place& near, double latitude, double longitude);
+
 // Yer yüzeyinde iki nokta arası, km (küre).
 double distance_km(double latitude1, double longitude1, double latitude2, double longitude2);
 

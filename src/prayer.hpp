@@ -71,14 +71,15 @@ struct PrayerTimes {  // Unix zamanı
 // O anda içinde bulunulan vakit. Güneş, öğle ve ikindi vakitlerinin kerahat olan kısmı ayrıdır.
 enum class Period { Sabah, GunesKerahati, Kusluk, OgleKerahati, Ogle, Ikindi, IkindiKerahati, Aksam, Yatsi };
 
-// `time`, `times` gününün içinde olmalı. Gece yarısını aşan yatsı da gözetilir.
+// `time`, `times` gününün içinde olmalı. Yüksek enlemde akşam ve yatsı gece yarısını aşabilir, imsak ondan önce
+// girebilir; gecenin bu günden taşan ucu komşu günün bugünküyle aynı saatte olan vaktidir.
 Period period_at(const PrayerTimes& times, double time);
 
 // İmsaktan yatsıya, günün sırasıyla
 constexpr double PrayerTimes::*const kPrayerTimes[] = {&PrayerTimes::imsak,  &PrayerTimes::gunes, &PrayerTimes::ogle,
                                                        &PrayerTimes::ikindi, &PrayerTimes::aksam, &PrayerTimes::yatsi};
 
-// O anda süren ve sıradaki vakit. Komşu gün tanımsızsa onun saati NaN'dır.
+// O anda süren ve sıradaki vakit; ikisi de dünün veya yarınınki olabilir. Komşu gün tanımsızsa onun saati NaN'dır.
 struct Turn {
     int current, next;  // kPrayerTimes sırası
     double current_time, next_time;

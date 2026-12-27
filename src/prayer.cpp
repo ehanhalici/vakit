@@ -330,7 +330,8 @@ std::optional<PrayerTimes> PrayerCalendar::times(Date date, double utc_offset) {
 }
 
 Period period_at(const PrayerTimes& t, double time) {
-    if (time < t.imsak) return time + kDay < t.yatsi ? Period::Aksam : Period::Yatsi;
+    if (time < t.imsak) time += kDay;
+    else if (time >= t.imsak + kDay) time -= kDay;
     const std::pair<double, Period> starts[] = {
         {t.gunes, Period::Sabah},   {t.israk, Period::GunesKerahati},    {t.istiva, Period::Kusluk},
         {t.ogle, Period::OgleKerahati}, {t.ikindi, Period::Ogle},        {t.isfirar, Period::Ikindi},
@@ -341,16 +342,13 @@ Period period_at(const PrayerTimes& t, double time) {
 
 Turn turn_at(const PrayerTimes& today, const std::optional<PrayerTimes>& yesterday,
              const std::optional<PrayerTimes>& tomorrow, double time) {
-    int next = 0;
-    while (next < 6 && today.*kPrayerTimes[next] <= time) ++next;
-    if (next > 0) {
-        // Yatsıdan sonra sıradaki vakit yarının imsakıdır.
-        return {next - 1, next % 6, today.*kPrayerTimes[next - 1],
-                next < 6 ? today.*kPrayerTimes[next] : tomorrow ? tomorrow->imsak : NAN};
-    }
-    // Yüksek enlemde yatsı gece yarısını aşar: dünün yatsısı bugün girebilir.
-    if (yesterday && yesterday->yatsi > time) return {4, 5, yesterday->aksam, yesterday->yatsi};
-    return {5, 0, yesterday ? yesterday->yatsi : NAN, today.imsak};
+    // Üç günün vakitleri art arda. Yüksek enlemde dünün akşamı ve yatsısı bugün, yarının imsakı bu gece girebilir.
+    const PrayerTimes* const days[] = {yesterday ? &*yesterday : nullptr, &today, tomorrow ? &*tomorrow : nullptr};
+    auto moment = [&](int i) { return i >= 0 && i < 18 && days[i / 6] ? days[i / 6]->*kPrayerTimes[i % 6] : NAN; };
+    const int first = yesterday ? 0 : 5;  // dün tanımsızsa imsaka kadar yatsı sayılır
+    int current = 17;
+    while (current > first && !(moment(current) <= time)) --current;
+    return {current % 6, (current + 1) % 6, moment(current), moment(current + 1)};
 }
 
 std::array<Kerahat, 3> kerahats_of(const PrayerTimes& t) {

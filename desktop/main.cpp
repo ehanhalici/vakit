@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -17,6 +18,7 @@
 #include <GLFW/glfw3.h>
 #include "../src/settings.hpp"
 #include "../ui/app.hpp"
+#include "../ui/text.hpp"
 
 namespace {
 
@@ -33,19 +35,74 @@ std::string_view map_file(const char* name) {
     return {static_cast<const char*>(data), std::size_t(info.st_size)};
 }
 
-// İşletim sisteminin varsayılan yazı tipi; bulunamazsa boş.
+// İşletim sisteminin varsayılan yazı tipi; okunamayan türdense ya da Türkçe harfleri yoksa sistemdeki en uygun başkası.
 std::string system_font() {
 #ifdef __APPLE__
-    return "/System/Library/Fonts/Helvetica.ttc";
+    if (const std::string path = "/System/Library/Fonts/Helvetica.ttc"; usable_font(path)) return path;
 #else
-    std::string path;
-    if (std::FILE* pipe = popen("fc-match -f '%{file}'", "r")) {
-        char part[512];
-        while (std::fgets(part, sizeof part, pipe)) path += part;
-        pclose(pipe);
+    bool told = false;
+    for (const char* const command : {"fc-match -f '%{file}\n'", "fc-match -s -f '%{file}\n' :lang=tr"}) {
+        std::string paths;
+        if (std::FILE* pipe = popen(command, "r")) {
+            char part[512];
+            while (std::fgets(part, sizeof part, pipe)) paths += part;
+            pclose(pipe);
+        }
+        std::istringstream lines(paths);
+        for (std::string path; std::getline(lines, path);) {
+            if (usable_font(path)) return path;
+            if (!told) std::fprintf(stderr, "vakit: sistemin yazı tipi okunamadı, başkası aranıyor: %s\n", path.c_str());
+            told = true;
+        }
     }
-    return path;
 #endif
+    throw std::runtime_error("sistemde Türkçe harfleri olan, okunabilir bir yazı tipi yok. DejaVu Sans veya Noto Sans kurup yeniden açın.");
+}
+
+void start_imgui(GLFWwindow* window) {
+    ImGui::CreateContext();
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 130");
+    ImGui::GetIO().IniFilename = nullptr;
+}
+
+void stop_imgui() {
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+}
+
+// ImGui'nin hazırladığı kareyi pencereye basar.
+void present(GLFWwindow* window) {
+    ImGui::Render();
+    int width, height;
+    glfwGetFramebufferSize(window, &width, &height);
+    glViewport(0, 0, width, height);
+    glClear(GL_COLOR_BUFFER_BIT);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    glfwSwapBuffers(window);
+}
+
+// Uçbirimden açılmayan program sessizce kapanmasın: hata, pencere kapatılana dek görünür.
+void show_error(GLFWwindow* window, std::string message) {
+    std::fprintf(stderr, "vakit: %s\n", message.c_str());
+    // Yazı tipi olmayabilir; ImGui'ninkinde bu harfler yoktur.
+    for (const auto& [letter, plain] : {std::pair{"ı", "i"}, {"İ", "I"}, {"ğ", "g"}, {"Ğ", "G"}, {"ş", "s"}, {"Ş", "S"}}) {
+        for (std::size_t at; (at = message.find(letter)) != std::string::npos;) message.replace(at, std::string_view(letter).size(), plain);
+    }
+    stop_imgui(), start_imgui(window);  // hata, karenin ortasında da çıkmış olabilir
+    ImFontConfig config;
+    config.SizePixels = 26;
+    ImFont* const font = ImGui::GetIO().Fonts->AddFontDefault(&config);
+    while (!glfwWindowShouldClose(window)) {
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+        const ImVec2 size = ImGui::GetIO().DisplaySize;
+        ImGui::GetBackgroundDrawList()->AddText(font, font->FontSize, ImVec2(40, size.y / 3), IM_COL32(236, 234, 228, 255), ("Vakit: " + message).c_str(), nullptr, size.x - 80);
+        present(window);
+        glfwWaitEventsTimeout(1);
+    }
 }
 
 void run(GLFWwindow* window) {
@@ -75,13 +132,7 @@ void run(GLFWwindow* window) {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         app.frame();
-        ImGui::Render();
-        int width, height;
-        glfwGetFramebufferSize(window, &width, &height);
-        glViewport(0, 0, width, height);
-        glClear(GL_COLOR_BUFFER_BIT);
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        glfwSwapBuffers(window);
+        present(window);
     }
 }
 
@@ -104,22 +155,17 @@ int main(int count, char** arguments) {
     if (!fixed) glfwSetWindowSizeLimits(window, 320, 320, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
-    ImGui::CreateContext();
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init("#version 130");
-    ImGui::GetIO().IniFilename = nullptr;
+    start_imgui(window);
 
     int status = 0;
     try {
         run(window);
     } catch (const std::exception& error) {
-        std::fprintf(stderr, "vakit: %s\n", error.what());
+        show_error(window, error.what());
         status = 1;
     }
 
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplGlfw_Shutdown();
-    ImGui::DestroyContext();
+    stop_imgui();
     glfwDestroyWindow(window);
     glfwTerminate();
     return status;

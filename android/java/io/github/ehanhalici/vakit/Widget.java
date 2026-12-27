@@ -237,11 +237,14 @@ public abstract class Widget extends AppWidgetProvider {
         canvas.drawColor(context.getColor(R.color.night));
         double[] t = state.times;
         if (Double.isNaN(t[0])) return bitmap;
-        double yesterdayYatsi = t[5] - 86400;  // yüksek enlemde gece yarısını aşar
+        // Yüksek enlemde akşam ve yatsı gece yarısını aşar, günün başı dünün vaktidir; yarının imsakı da bu gece girebilir.
+        double yesterdayAksam = t[4] - 86400, yesterdayYatsi = t[5] - 86400;
         double[][] parts = {
-            {state.dayStart, yesterdayYatsi}, {t[0], t[1]}, {t[1], t[2]}, {t[2], t[3]}, {t[3], t[4]}, {t[4], t[5]},
+            {state.dayStart, yesterdayYatsi}, {state.dayStart, yesterdayAksam}, {state.kerahatStart(2) - 86400, yesterdayAksam},
+            {t[0], t[1]}, {t[1], t[2]}, {t[2], t[3]}, {t[3], t[4]}, {t[4], t[5]}, {t[6], state.dayEnd},
             {state.kerahatStart(0), state.kerahatEnd(0)}, {state.kerahatStart(1), state.kerahatEnd(1)}, {state.kerahatStart(2), state.kerahatEnd(2)}};
-        int[] colors = {R.color.aksam, R.color.sabah, R.color.kusluk, R.color.ogle, R.color.ikindi, R.color.aksam,
+        int[] colors = {R.color.aksam, R.color.ikindi, R.color.kerahat_ikindi,
+            R.color.sabah, R.color.kusluk, R.color.ogle, R.color.ikindi, R.color.aksam, R.color.sabah,
             R.color.kerahat_sabah, R.color.kerahat_sabah, R.color.kerahat_ikindi};
         Paint paint = new Paint();
         for (int i = 0; i < parts.length; i++) {

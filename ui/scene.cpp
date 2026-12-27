@@ -75,7 +75,7 @@ Scene SceneCalculator::scene(const Wanted& w) {
     out.date = local_date(w.time, w.zone);
     const double midnight = unix_time(out.date);
     out.offset = w.zone.offset(w.zone.from_local(midnight + kDay / 2));
-    out.start = midnight - out.offset;
+    out.start = w.zone.from_local(midnight), out.end = w.zone.from_local(midnight + kDay);
     out.diyanet = calendar_->times(out.date, out.offset);
     out.tomorrow = calendar_->times(utc_date(midnight + kDay), out.offset);
     out.yesterday = calendar_->times(utc_date(midnight - kDay), out.offset);
@@ -93,10 +93,8 @@ Scene SceneCalculator::scene(const Wanted& w) {
 Details SceneCalculator::details(const Scene& scene) {
     calculate_phases(phases_, scene.time);
     const Spot& s = scene.spot;
-    const double midnight = unix_time(scene.day.date);
-    // Saatin değiştiği gün 24 saat değildir; Ay olayları günün gerçek uçları arasında aranır.
     return {solar_prayer_times(scene.day.date, s.location, s.country, scene.day.offset, scene.method.asr),
-            moon_events(scene.zone.from_local(midnight), scene.zone.from_local(midnight + kDay), s.location), phases_};
+            moon_events(scene.day.start, scene.day.end, s.location), phases_};
 }
 
 void Stage::open(double clock) {

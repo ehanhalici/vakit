@@ -140,6 +140,10 @@ double distance_km(double latitude1, double longitude1, double latitude2, double
     return 2 * kEarthRadiusKm * std::asin(std::sqrt(std::min(1.0, h)));
 }
 
+double land_elevation(const World& world, const Place& near, double latitude, double longitude) {
+    return std::max(world.elevation(latitude, longitude), std::min(0.0, near.location.elevation));
+}
+
 Places::Places(std::string_view data) {
     const Span<char> head = take_array<char>(data);
     cells_ = take_array<std::int32_t>(data);

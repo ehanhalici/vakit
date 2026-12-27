@@ -131,6 +131,28 @@ void test_phases() {
     }
 }
 
+// Saatin değiştiği gün 24 saat değildir. Gün çubuğunun iki ucu yine o günün içinde kalmalı.
+void test_clock_change() {
+    int changed = 0;
+    for (const char* name : {"Europe/Berlin", "Europe/London", "America/New_York", "America/Santiago", "America/Havana", "Africa/Cairo", "Asia/Beirut", "Australia/Sydney", "Europe/Istanbul"}) {
+        SceneCalculator calculator;
+        Wanted wanted{spot_of({name, "", name, 45, 0, 0}), TimeZone(zones, name), {}, 0, true};
+        for (double midnight = unix_time({2027, 1, 1}); midnight < unix_time({2028, 1, 1}); midnight += kDay) {
+            const double start = wanted.zone.from_local(midnight), end = wanted.zone.from_local(midnight + kDay);
+            if (end - start == kDay) continue;
+            ++changed;
+            wanted.time = wanted.zone.from_local(midnight + kDay / 2);
+            const Day day = calculator.scene(wanted).day;
+            wanted.changed = false;
+            auto midnight_of = [&](double time) { return std::floor((time + wanted.zone.offset(time)) / kDay) * kDay; };
+            check(day.start == start && day.end == end, "%s: günün uçları yanlış", name);
+            check(midnight_of(day.start) == midnight && midnight_of(day.end - 60) == midnight && midnight_of(day.start - 1) < midnight && midnight_of(day.end) > midnight,
+                  "%s, %d. gün: çubuğun ucu başka güne düşüyor", name, int((midnight - unix_time({2027, 1, 1})) / kDay));
+        }
+    }
+    check(changed >= 12, "saatin değiştiği yalnız %d gün bulundu", changed);  // ülkeler kuralını değiştirebilir
+}
+
 }  // namespace
 
 int main() {
@@ -139,6 +161,7 @@ int main() {
     content << file.rdbuf();
     zones = content.str();
     test_phases();
+    test_clock_change();
     // Aynı anda birkaç uygulama gibi: motorun ortak önbellekleri de sınanır.
     std::vector<std::thread> users;
     for (unsigned seed = 1; seed <= 4; ++seed) users.emplace_back(test_random, seed);

@@ -154,6 +154,25 @@ void test_world(const Places& places, const World& world) {
     check(std::fabs(world.elevation(10, -180) - world.elevation(10, 180)) < 1e-9, "tarih çizgisi");
 }
 
+// Kıyıda ızgaranın ortalamasına deniz dibi karışır; yazılan rakım karadaki yerlerin rakımıyla bağdaşmalı.
+void test_land_elevation(const Places& places, const World& world) {
+    auto at = [&](double latitude, double longitude) { return land_elevation(world, *places.nearest(latitude, longitude), latitude, longitude); };
+    int coast = 0;
+    for (double latitude = 35.8; latitude < 42.2; latitude += 0.05) {
+        for (double longitude = 25.6; longitude < 45; longitude += 0.05) {
+            const World::Country* country = world.country_at(latitude, longitude);
+            if (!country || country->code != "TR") continue;
+            const Place near = *places.nearest(latitude, longitude);
+            const double raw = world.elevation(latitude, longitude), shown = land_elevation(world, near, latitude, longitude);
+            coast += raw < 0;
+            check(shown >= std::min(0.0, near.location.elevation) && (raw < 0 || shown == raw), "%.2f %.2f: rakım %.0f m, ızgarada %.0f m", latitude, longitude, shown, raw);
+        }
+    }
+    check(coast > 50, "eksi rakımlı kıyı noktası kalmadı: %d", coast);
+    check(world.elevation(40.855, 29.249) < -50 && at(40.855, 29.249) == 0, "Pendik kıyısı %.0f m", at(40.855, 29.249));
+    check(at(31.55, 35.47) < -200, "Lut Gölü kıyısı %.0f m", at(31.55, 35.47));
+}
+
 void test_borders(const World& world, const Borders& borders) {
     using Kind = Borders::Kind;
     // Kıyılar ve göller kapalı halkalar oluşturmalı; açık uç, haritada boydan boya kara çizer.
@@ -276,6 +295,7 @@ int main() {
     test_nearest(places);
     test_within(places);
     test_world(places, world);
+    test_land_elevation(places, world);
     test_borders(world, Borders(files[3]));
     return report("test_places");
 }

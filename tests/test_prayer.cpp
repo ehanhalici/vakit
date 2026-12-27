@@ -265,6 +265,55 @@ void test_periods() {
     check(period_at(summer, midnight + 60) == Period::Aksam, "gece yarısından hemen sonra hâlâ akşam");
 }
 
+// Bütün yıl, dört yöntemle: gece yarısını aşan akşam ve yatsı, ondan önce giren imsak da doğru günden sayılmalı.
+void test_turns() {
+    const struct { const char* name; Location location; const char* country; double offset; } places[] = {
+        {"İstanbul", {41.01, 28.98}, "TR", 3}, {"Kazan", {55.79, 49.12}, "RU", 3}, {"Nome", {64.5, -165.4}, "US", -8},
+        {"Nuuk", {64.18, -51.7}, "GL", -1},    {"Oslo", {59.91, 10.75}, "NO", 2},  {"Fuyuan", {48.36, 134.3}, "CN", 8},
+        {"Vorkuta", {67.5, 64.06}, "RU", 3},   {"Ushuaia", {-54.8, -68.3}, "AR", -3}};
+    std::atomic<int> late{0}, early{0};
+    parallel_for(std::size(places) * 4, [&](size_t i) {
+        const auto& p = places[i / 4];
+        const double offset = p.offset * 3600;
+        PrayerCalendar calendar(p.location, p.country, {Asr::Sani, HighLatitude(i % 4)});
+        for (int d = 0; d < 365; ++d) {
+            const double midnight = unix_time({2027, 1, 1}) + d * 86400.0, start = midnight - offset;
+            std::optional<PrayerTimes> days[4];  // dün, bugün, yarın, öbür gün
+            for (int k = 0; k < 4; ++k) days[k] = calendar.times(utc_date(midnight + (k - 1) * 86400.0), offset);
+            late += days[0]->aksam > start, early += days[2]->imsak < start + 86400;
+            // Harita ve gün çubuğu komşu günlere bakmaz, onların vakitlerini bugünküyle aynı sayar. Vakitler günden güne
+            // sıçramıyorsa (güneyde takdirin başladığı gün sıçrar), vaktin ucundan uzakta aynısını demelidirler.
+            const bool smooth = std::fabs(days[1]->yatsi - days[0]->yatsi - 86400) < 2400 && std::fabs(days[2]->imsak - days[1]->imsak - 86400) < 2400;
+            for (double time = start; time < start + 86400; time += 300) {
+                const Turn turn = turn_at(*days[1], days[0], days[2], time);
+                check(turn.current_time <= time && time < turn.next_time && turn.next == (turn.current + 1) % 6, "%s, yöntem %zu, gün %d, %.0f. dk: süren %d (%.0f dk), sıradaki %d (%.0f dk)",
+                      p.name, i % 4, d, (time - start) / 60, turn.current, (turn.current_time - time) / 60, turn.next, (turn.next_time - time) / 60);
+                for (int k = 0; k < 3; ++k) {
+                    for (auto prayer : kPrayerTimes) {
+                        const double other = (*days[k]).*prayer;  // gecenin yarısında buluşan yatsı ile ertesi imsak iki dakika yer değiştirebilir
+                        check(!(other <= time && other > turn.current_time + 120), "%s, yöntem %zu, gün %d: araya giren vakit atlandı", p.name, i % 4, d);
+                    }
+                }
+                constexpr int kGroups[] = {0, 1, 1, 1, 2, 3, 3, 4, 5};
+                if (smooth && time - turn.current_time > 2400 && turn.next_time - time > 2400) {
+                    check(kGroups[int(period_at(*days[1], time))] == turn.current, "%s, yöntem %zu, gün %d, %.0f. dk: rengi başka vaktin", p.name, i % 4, d, (time - start) / 60);
+                }
+            }
+            // Gece yarısı, bugünden de yarından da bakılsa aynı vakittir.
+            const Turn from_today = turn_at(*days[1], days[0], days[2], start + 86400), from_tomorrow = turn_at(*days[2], days[1], days[3], start + 86400);
+            check(from_today.current == from_tomorrow.current && from_today.current_time == from_tomorrow.current_time && from_today.next_time == from_tomorrow.next_time,
+                  "%s, yöntem %zu, gün %d: gece yarısı vakit değişiyor", p.name, i % 4, d);
+        }
+    });
+    std::printf("  Gece yarısını aşan akşam %d, ondan önce giren imsak %d kez sınandı\n", late.load(), early.load());
+    check(late > 100 && early > 100, "sınanacak gece kalmadı");
+    // Dün tanımsızsa imsaka kadar yatsı sayılır, başı bilinmez; yarın tanımsızsa sıradakinin saati bilinmez.
+    const PrayerTimes t = *PrayerCalendar({39.9, 32.9}, "TR").times({2027, 3, 1}, 10800);
+    const Turn before = turn_at(t, {}, {}, t.imsak - 60), after = turn_at(t, {}, {}, t.yatsi + 60);
+    check(before.current == 5 && std::isnan(before.current_time) && before.next == 0 && before.next_time == t.imsak, "dün tanımsızken");
+    check(after.current == 5 && after.current_time == t.yatsi && after.next == 0 && std::isnan(after.next_time), "yarın tanımsızken");
+}
+
 void test_undefined_near_pole() {
     check(!PrayerCalendar({89, 0}, "").times({2027, 12, 21}, 0), "kutup gecesinde vakit tanımsız olmalı");
     check(PrayerCalendar({82, 0}, "").times({2027, 12, 21}, 0).has_value(), "82° tanımlı olmalı");
@@ -282,6 +331,7 @@ int main() {
     test_method_range();
     test_kerahat_angles();
     test_periods();
+    test_turns();
     test_undefined_near_pole();
     return report("test_prayer");
 }
