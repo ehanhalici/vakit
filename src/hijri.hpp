@@ -6,6 +6,10 @@
 // dünyanın herhangi bir yerinde görülebilmesi bütün dünya için yeter. Görülme güneş
 // battıktan sonradır; gündüz görülmesi hesaba katılmaz.
 //
+// Uygulanan içtihat Ebû Hanîfe ile İmam Muhammed'inkidir: gündüz görülen hilal, öğleden önce
+// de olsa gelecek geceye aittir. Ebû Yûsuf'a göre öğleden önce görülen önceki geceye aittir;
+// bu uygulanmaz. Diyanet imam adı vermez, eşleştirme ölçütün akşam görülmesinden çıkarıldı.
+//
 // 2016 İstanbul Hicri Takvim Birliği Kongresi'nin tekli takvim kuralı
 // (https://tarjih.or.id/wp-content/uploads/2025/06/Pocket-Book-of-KHGT.pdf, s. 44-45):
 //  - Ay, hilalin ilk görünüşünün UTC tarihinden sonraki gün başlar. İlk görünüş, yer
