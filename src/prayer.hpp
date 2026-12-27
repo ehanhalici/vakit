@@ -36,6 +36,11 @@ enum class HighLatitude {
     Angle,    // güneşin açısının altmışta biri: imsakta 18/60, yatsıda 16/60
 };
 
+// Takdirin başladığı enlem. Yayımlanan tablolardan: 44,382°'de yok (Mali Zvornik), 44,387°'de var (Cuneo).
+// Gündönümünde 16°'lik gerçek yatsı da takdirî yatsıyı bu enlemde (44,39°) geçmeye başlar; daha güneyde
+// zaten ondan erkendir.
+constexpr double kEstimationLatitude = 44.385;
+
 struct Method {
     Asr asr = Asr::Evvel;
     HighLatitude high_latitude = HighLatitude::Diyanet;
@@ -64,8 +69,8 @@ struct PrayerTimes {  // Unix zamanı
     double isfirar;  // güneş 5 dereceye indi, gözü kamaştırmıyor
     // Güneş 5 dereceye hiç çıkmıyorsa kerahat öğleye kadar ve ikindinin başından beri sürer; altına hiç
     // inmiyorsa sabah ve ikindi kerahati yoktur (israk == gunes, isfirar == aksam).
-    // İmsak veya yatsı güneşin açısıyla değil yüksek enlem yöntemiyle (geçiş günleri dahil) bulundu.
-    bool estimated;
+    // Güneşin açısıyla değil yüksek enlem yöntemiyle (geçiş günleri dahil) bulundu.
+    bool imsak_estimated, yatsi_estimated;
 };
 
 // O anda içinde bulunulan vakit. Güneş, öğle ve ikindi vakitlerinin kerahat olan kısmı ayrıdır.
@@ -109,19 +114,20 @@ public:
     // utc_offset (saniye) yalnızca hangi yerel günün istendiğini belirler.
     // Kışın güneşin 16° altından hiç yukarı çıkmadığı kutup çevresinde (yaklaşık
     // 82,5° ötesi) o günler için Diyanet'in kuralı tanımsızdır ve boş değer döner.
-    std::optional<PrayerTimes> times(Date date, double utc_offset);
+    // `rounded` değilse saniyesiyledir: haritada vaktin sınırı enlemle basamak basamak değil, düzgün ilerler.
+    std::optional<PrayerTimes> times(Date date, double utc_offset, bool rounded = true);
 
 private:
     // Tarihin 00:00 UTC anına göre saniye; temkin dahildir.
     struct Day {
         double imsak, gunes, ogle, ikindi, aksam, yatsi;
         double israk, isfirar;
-        bool estimated;
+        bool imsak_estimated, yatsi_estimated;
     };
 
-    Day solar_day(double midnight) const;
+    Day solar_day(const SunEphemeris& at_midnight) const;
     bool build_season(int solstice_year);
-    void limit_twilight(double first_midnight);
+    void limit_twilight(const std::vector<SunEphemeris>& midnights);
 
     Location location_;
     double yatsi_altitude_;

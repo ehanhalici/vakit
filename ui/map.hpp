@@ -1,5 +1,5 @@
 // Dünya haritası: arazi, sınırlar, yer adları, gece ve vakit örtüsü. ImGui çizim listesine çizer; nereyi
-// gösterdiğini Camera bilir, uzun süren boyamaları Worker yapar.
+// gösterdiğini Camera bilir, renk kuşaklarının yerini Bands; uzun süren işleri Worker yapar.
 #pragma once
 
 #include <future>
@@ -7,6 +7,7 @@
 #include <optional>
 #include <vector>
 
+#include "bands.hpp"
 #include "camera.hpp"
 #include "gl.hpp"
 #include "imgui.h"
@@ -57,7 +58,7 @@ public:
     // Görünüm değişiyor; art arda çizmek gerekir.
     bool moving() const { return camera_.moving(); }
     // Arka planda hazırlananlar bekleniyor.
-    bool painting() const { return painting_.valid() || detail_loading_.valid(); }
+    bool painting() const { return measuring_.valid() || detail_loading_.valid(); }
     double pixels_per_degree() const { return camera_.frame().view.scale * camera_.frame().density; }
     bool hovered() const { return hovered_; }
     double mouse_latitude() const { return camera_.frame().latitude_at(ImGui::GetIO().MousePos.y); }
@@ -69,13 +70,14 @@ private:
         std::vector<ImU32> ground;
         std::vector<unsigned char> depth;  // sığ suyun üstüne binen koyuluk
     };
-    class PeriodPainter;
 
     void load_detail();
     void load_periods();
     bool update_layer(const Frame& shown);
     void paint_land(ImDrawList* list, const Frame& f);
     void draw_ground(ImDrawList* list, const Frame& f);
+    // Renk kuşakları; `shift` derece batıya kaymış. Kenarları ekranın pikselinde yumuşar.
+    void draw_bands(ImDrawList* list, const Bands& bands, const std::vector<ImU32>& colors, double shift);
     void cut_rows(const Frame& f, vakit::Borders::Kind kind, std::vector<std::vector<float>>& rows) const;
     void find_labels(const Frame& f, ImFont* font);
 
@@ -85,7 +87,7 @@ private:
     Worker& worker_;
     Camera camera_;
     bool hovered_ = false;
-    unsigned world_texture_ = 0, ground_ = 0, depth_ = 0, night_ = 0, periods_ = 0;
+    unsigned world_texture_ = 0, ground_ = 0, depth_ = 0, twilight_ = 0;
     std::future<Detail> detail_loading_;
 
     // Kara ve sınırlar on binlerce noktadır. Görünenden geniş bir yüzeye bir kez çizilir (bkz. Camera::new_layer).
@@ -100,13 +102,22 @@ private:
     bool labels_wide_ = false;  // görünenden geniş mi?
     std::vector<int> visible_;  // find_labels'ın geçici listesi; belleği yeniden kullanılır
 
-    double night_latitude_ = 1e9;           // gece dokusu bu mevsim içindir
+    double twilight_latitude_ = 1e9;        // alaca karanlık dokusu bu mevsim içindir
     vakit::Location horizon_sun_;           // horizon_ bu tepe noktası içindir
     std::vector<vakit::Location> horizon_;  // Güneş'in doğduğu ve battığı çizgi
+    Bands night_;                           // onun gece yanı
+    double night_latitude_ = 0;             // Güneş bu enlemdeyken
 
-    const std::shared_ptr<PeriodPainter> painter_;  // yalnız arka plandaki işler kullanır
-    std::future<std::vector<ImU32>> painting_;
-    double periods_day_ = 0, painting_day_ = 0;  // vakit dokusunun ve boyanmakta olanın günü
-    vakit::Method periods_method_, painting_method_;
-    bool periods_ready_ = false;
+    const std::shared_ptr<PeriodCurves> curves_;  // yalnız arka plandaki işler kullanır
+    std::future<Bands> measuring_;
+    Bands periods_;  // hazır değilse boş
+    double periods_day_ = 0, measuring_day_ = 0;  // eğrilerin ve çıkarılmakta olanların günü
+    vakit::Method periods_method_, measuring_method_;
+    // draw_bands'in geçici listeleri; bellekleri yeniden kullanılır
+    struct Stop {
+        double x;  // yakında dünyanın öbür ucu milyonlarca piksel öteye düşer, float yetmez
+        std::array<float, 4> slope;  // buradan sonra rengin değişme hızına eklenen
+    };
+    std::vector<Stop> stops_;
+    std::vector<float> line_, previous_line_;
 };

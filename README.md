@@ -88,7 +88,7 @@ Hicri tarih ve gün adı gece yarısı değil, akşam vaktinde değişir: perşe
 
 Yaklaşık 238 bin şehir, ilçe ve kasaba vardır. Tıklanan noktanın adı ve saat dilimi en yakın yerleşimden alınır, vakitler ise tam o noktaya göre hesaplanır. Saat dilimi kuralları (IANA) programla birlikte gelir; cihazınki daha yeniyse o kullanılır. ≈ ile gösterilen rakımlar yaklaşıktır.
 
-Vakitler görünümü, her enlem için seçili ayarlarla hesaplanır. Ülkeye göre değişen yatsı açısı haritada gözetilmez; o ülkelerde yatsının rengi birkaç dakika geç başlar, alttaki saatler ise kesindir.
+Vakitler görünümü, her enlem için seçili ayarlarla hesaplanır. Ülkeye göre değişen yatsı açısı haritada gözetilmez; o ülkelerde yatsının rengi birkaç dakika geç başlar. Diyanet takdirinde imsak ve yatsı enlemden enleme birkaç dakika ileri geri oynar; haritada sınır bunların ortasından düz geçer. Alttaki saatler ise kesindir.
 
 Kaynaklar: yerler [GeoNames](https://www.geonames.org) (CC BY 4.0) ve Diyanet yer listesi, il ve ilçe sınırları [geoBoundaries](https://www.geoboundaries.org) (CC BY 4.0, sadeleştirilmiş), ülkeler ve göller [Natural Earth](https://www.naturalearthdata.com), rakım NOAA ETOPO1.
 

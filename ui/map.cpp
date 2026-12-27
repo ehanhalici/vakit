@@ -11,8 +11,8 @@ namespace {
 
 constexpr double kDegree = 0.017453292519943295;  // radyan
 constexpr int kDetailWidth = 2160;  // yakındaki kara ve su dokuları; rakım verisi bu kadar ayrıntılı
-constexpr int kNightWidth = 1024, kNightHeight = 512;
-constexpr int kPeriodsWidth = 1440, kPeriodsHeight = 720;  // bir piksel bir dakika, çeyrek derece
+constexpr int kTwilightWidth = 1024, kTwilightHeight = 512;
+constexpr float kNightVeil = 0.24f, kTwilightVeil = 0.47f;  // batışta birden kararan, -18 dereceye kadar eklenen
 constexpr float kPeriodsVeil = 0.62f;  // altındaki kara ve deniz seçilsin
 // Ölçekler dp / derecedir.
 constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
@@ -20,7 +20,12 @@ constexpr double kDetailLoadScale = 20;  // yakın harita burada yüklenir ki e�
 constexpr float kSnapPixels = 12, kDragPixels = 4;  // dp
 constexpr float kTouchSnapPixels = 20, kTouchDragPixels = 9;  // parmak titrer
 constexpr double kDetailPixels = 0.5;  // çizgilerde bundan küçük girinti çıkıntı atlanır
-constexpr ImU32 kNightColor = IM_COL32(6, 9, 16, 255);
+constexpr float kStep = 1;             // çizginin birbirinden bundan yakın noktaları tek sayılır, dp
+constexpr ImU32 kNightColor = IM_COL32(6, 9, 16, 0);  // saydamlığı ayrıca verilir
+constexpr double kNightDrift = 0.0005;  // Güneş'in enlemi bu kadar değişince gece yeniden çıkarılır; en yakında yarım pikselden az
+constexpr float kBandLine = 8;    // renk kuşakları en çok bu kadar yüksek dilimlerle çizilir, dp
+constexpr double kBandBend = 0.2;  // dilimin içinde kalan satırlar düz çizgiden en çok bu kadar sapar, piksel
+constexpr float kSoftness = 0.6f;  // kenarlarının yumuşadığı yarı genişlik, piksel; 0,5 en keskini
 constexpr ImU32 kLakeColor = IM_COL32(14, 22, 32, 120);
 constexpr int kMaximumLabels = 90, kExaminedLabels = 4000;  // bir ekranda yazılan ad ve bakılan yer
 constexpr double kLabelMargin = 0.35;  // adlar, durunca her yandan bu kadar taşan alan için seçilir; ekranın katı
@@ -165,14 +170,33 @@ ImVec2 im(ScreenPoint p) { return ImVec2(float(p.x), float(p.y)); }
 // Çizilen alanın sınırları; on binlerce çizginin her biri için yeniden hesaplanmaz.
 struct Reach {
     explicit Reach(const Frame& f) : west(f.west()), east(f.east()), north(f.north()), south(f.south()), smallest(1.5 / (f.view.scale * f.density)) {}
-    // Kutu görünüyor ve noktadan büyük mü?
     bool sees(World::Point low, World::Point high) const {
-        if (low.latitude > north || high.latitude < south) return false;
-        if (std::max(high.latitude - low.latitude, high.longitude - low.longitude) < smallest) return false;
-        return low.longitude + std::ceil((west - high.longitude) / 360) * 360 <= east;
+        return low.latitude <= north && high.latitude >= south && low.longitude + std::ceil((west - high.longitude) / 360) * 360 <= east;
     }
+    // Noktadan küçük mü? Böyle ada ve göller çizilmez.
+    bool tiny(World::Point low, World::Point high) const { return std::max(high.latitude - low.latitude, high.longitude - low.longitude) < smallest; }
     double west, east, north, south, smallest;
 };
+
+// Çizilmekte olan yola nokta ekler. ImGui keskin dönüşlerin ucunu diken gibi uzatır; orada çizgi bitip yeniden başlar.
+void add_point(ImDrawList* list, ImVec2 point, bool last, ImU32 color, float width) {
+    ImVector<ImVec2>& path = list->_Path;
+    if (!path.empty()) {
+        const ImVec2 step(point.x - path.back().x, point.y - path.back().y);
+        const float length = std::hypot(step.x, step.y);
+        if (length < kStep) {
+            if (!last) return;
+            if (path.Size > 1) path.pop_back();  // uç yerinde kalsın ki sonraki parçayla birleşsin
+        } else if (path.Size > 1) {
+            const ImVec2 corner = path.back(), before(corner.x - path[path.Size - 2].x, corner.y - path[path.Size - 2].y);
+            if (step.x * before.x + step.y * before.y < -0.2f * length * std::hypot(before.x, before.y)) {
+                list->PathStroke(color, 0, width);
+                list->PathLineTo(corner);
+            }
+        }
+    }
+    list->PathLineTo(point);
+}
 
 void draw_line(ImDrawList* list, const Frame& f, const Reach& reach, Span<World::Point> points, World::Point low, World::Point high, ImU32 color, float width) {
     each_copy(low.longitude, high.longitude, reach.west, reach.east, [&](double shift) {
@@ -180,8 +204,8 @@ void draw_line(ImDrawList* list, const Frame& f, const Reach& reach, Span<World:
             // Tarih çizgisi ve kutup boyunca giden kapanış kenarları sınır değildir.
             bool edge = std::fabs(p.longitude) > 179.99f || p.latitude < -89.9f;
             if (edge) list->PathStroke(color, 0, width);
-            else list->PathLineTo(ImVec2(float(f.middle.x + (p.longitude + shift - f.view.longitude) * f.view.scale),
-                                         float(f.middle.y - (p.latitude - f.view.latitude) * f.view.scale)));
+            else add_point(list, ImVec2(float(f.middle.x + (p.longitude + shift - f.view.longitude) * f.view.scale),
+                                        float(f.middle.y - (p.latitude - f.view.latitude) * f.view.scale)), &p == points.end() - 1, color, width);
         }
         list->PathStroke(color, 0, width);
     });
@@ -196,40 +220,8 @@ void draw_texture(ImDrawList* list, const Frame& f, unsigned texture, double shi
 
 }  // namespace
 
-// Vakitler yalnız enleme ve yerel güneş saatine bağlıdır. Doku bu ikisine göre günde bir kez boyanır,
-// yer döndükçe haritanın üstünde kayar.
-class MapView::PeriodPainter {
-public:
-    void start(double midnight, const Method& method) {
-        if (calendars_.empty() || !(method_ == method)) {
-            calendars_.clear(), method_ = method;
-            for (int y = 0; y < kPeriodsHeight; ++y) calendars_.emplace_back(Location{90 - (y + 0.5) * 180 / kPeriodsHeight, 0}, "", method);
-        }
-        midnight_ = midnight;
-        pixels_.assign(std::size_t(kPeriodsWidth) * kPeriodsHeight, 0);  // kutupta vaktin tanımsız olduğu satırlar saydam kalır
-    }
-    void paint(int first, int last) {
-        const Date date = utc_date(midnight_);
-        for (int y = first; y < last; ++y) {
-            const auto times = calendars_[y].times(date, 0);
-            if (!times) continue;
-            for (int x = 0; x < kPeriodsWidth; ++x) {
-                const ImU32 color = period_color(period_at(*times, midnight_ + (x + 0.5) * 86400 / kPeriodsWidth));
-                pixels_[std::size_t(y) * kPeriodsWidth + x] = (color & 0x00FFFFFF) | ImU32(kPeriodsVeil * 255) << IM_COL32_A_SHIFT;
-            }
-        }
-    }
-    std::vector<ImU32> take() { return std::move(pixels_); }
-
-private:
-    Method method_;
-    std::vector<PrayerCalendar> calendars_;  // dokunun her satırının enlemi için; mevsimleri saklarlar
-    double midnight_ = 0;
-    std::vector<ImU32> pixels_;
-};
-
 MapView::MapView(const Places& places, const World& world, const Borders& borders, Worker& worker)
-    : places_(places), world_(world), borders_(borders), worker_(worker), painter_(std::make_shared<PeriodPainter>()) {}
+    : places_(places), world_(world), borders_(borders), worker_(worker), curves_(std::make_shared<PeriodCurves>()) {}
 MapView::~MapView() = default;
 
 std::vector<ImU32> MapView::paint(const World& world, int width) {
@@ -256,8 +248,7 @@ void MapView::upload(const std::vector<ImU32>& world) {
     fill_texture(world_texture_, world, true);
     ground_ = depth_ = 0;  // gerekince yeniden yüklenir
     canvas_.forget(), layered_ = {};
-    night_ = make_texture(false), periods_ = make_texture(false);
-    night_latitude_ = 1e9, periods_ready_ = false;  // yeniden boyansınlar
+    twilight_ = make_texture(false), twilight_latitude_ = 1e9;  // yeniden boyansın
 }
 
 void MapView::release() {
@@ -444,7 +435,7 @@ void MapView::paint_land(ImDrawList* list, const Frame& f) {
         draw_texture(list, f, world_texture_);
         std::vector<World::Point> kept;
         for (const World::Ring& ring : world_.rings()) {
-            if (!reach.sees(ring.low, ring.high)) continue;
+            if (!reach.sees(ring.low, ring.high) || reach.tiny(ring.low, ring.high)) continue;
             kept.clear();
             for (std::size_t i = 0; i < ring.points.size(); ++i) if (ring.detail[i] >= detail) kept.push_back(ring.points[i]);
             ImU32 color = ring.country == World::kLake ? kLakeColor : IM_COL32(16, 24, 34, scale > 12 ? 170 : 120);
@@ -473,39 +464,149 @@ void MapView::paint_land(ImDrawList* list, const Frame& f) {
         if (!(layer.color >> IM_COL32_A_SHIFT)) continue;
         for (const Borders::Line& line : borders_.lines(layer.kind)) {
             const World::Point low = line.low(), high = line.high();
-            if (reach.sees(low, high)) draw_line(list, f, reach, {points, borders_.points(line, level, points)}, low, high, layer.color, layer.width);
+            if (!reach.sees(low, high)) continue;
+            const std::size_t count = borders_.points(line, level, points);
+            // Kapalı olmayan küçük parça bir sınırın devamıdır; atlansa çizgi kesik kesik görünür.
+            const bool closed = points[0].longitude == points[count - 1].longitude && points[0].latitude == points[count - 1].latitude;
+            if (!closed || !reach.tiny(low, high)) draw_line(list, f, reach, {points, count}, low, high, layer.color, layer.width);
         }
     }
 }
 
-void MapView::draw_night(ImDrawList* list, const Location& sun) {
-    // Doku Güneş'in boylamına göredir; yer döndükçe kaydırılır, ancak mevsimle yeniden boyanır.
-    if (std::fabs(sun.latitude - night_latitude_) > 0.02) {
-        night_latitude_ = sun.latitude;
-        std::vector<unsigned char> alphas(kNightWidth * kNightHeight);
-        std::vector<float> hour(kNightWidth);
-        for (int x = 0; x < kNightWidth; ++x) {
-            hour[x] = float(std::cos(((x + 0.5) * 360 / kNightWidth - 180) * kDegree));
-        }
-        const float day = float(std::sin(kStandardHorizon * kDegree)), dark = float(std::sin(-18 * kDegree));
-        for (int y = 0; y < kNightHeight; ++y) {
-            double latitude = (90 - (y + 0.5) * 180 / kNightHeight) * kDegree;
-            float a = float(std::sin(latitude) * std::sin(sun.latitude * kDegree));
-            float b = float(std::cos(latitude) * std::cos(sun.latitude * kDegree));
-            for (int x = 0; x < kNightWidth; ++x) {
-                // Güneşin yüksekliğinin sinüsü: batışta hafif, -18 derecede tam karanlık.
-                float t = (day - (a + b * hour[x])) / (day - dark);
-                float alpha = t <= 0 ? 0 : 0.24f + 0.36f * std::min(t, 1.0f);
-                alphas[y * kNightWidth + x] = static_cast<unsigned char>(alpha * 255);
+// Her enlemde renk, kenarların iki yanındaki kısa rampalar dışında sabittir. Dilimin üst ve alt çizgisinde rampaların
+// uçları soldan sağa sıralanıp karşılıklı birleştirilir; üst üste binen rampalar toplanır. Böylece yarı saydam
+// kuşaklar ne aralık bırakır ne üst üste biner, incecik kalanları da silikleşerek biter.
+void MapView::draw_bands(ImDrawList* list, const Bands& bands, const std::vector<ImU32>& colors, double shift) {
+    const Frame& f = camera_.frame();
+    const double north = f.north(), south = f.south(), bend = kBandBend / (f.view.scale * f.density);
+    const int count = int(colors.size()), rows = int(bands.latitudes.size());  // count: bands.count
+    const float left = float(f.origin.x), right = float(f.origin.x + f.size.x);
+    const int first = std::max(1, int(std::lower_bound(bands.latitudes.begin(), bands.latitudes.end(), north, std::greater<>()) - bands.latitudes.begin()));
+    const int last = std::min(rows - 1, int(std::upper_bound(bands.latitudes.begin(), bands.latitudes.end(), south, std::greater<>()) - bands.latitudes.begin()));
+    auto starts = [&](int row) { return &bands.starts[std::size_t(row) * count]; };
+    auto defined = [&](int row) { return !std::isnan(*starts(row)); };
+
+    // Görünen yinelemeler; bütün satırlarda aynı sayıda olsun ki çizgiler karşılıklı gelsin.
+    float lowest = 1e9f, highest = -1e9f;
+    for (int row = first - 1; row <= last; ++row) if (defined(row)) lowest = std::min(lowest, *starts(row)), highest = std::max(highest, *starts(row));
+    if (first > last || lowest > highest) return;
+    const int from = int(std::floor((f.west() + shift - highest) / 360)), to = int(std::floor((f.east() + shift - lowest) / 360)) + 1;
+    const int points = (to - from + 1) * count * 2;
+
+    std::vector<std::array<float, 4>> steps(count);  // kuşağın renginin öncekinden farkı
+    auto channels = [](ImU32 c) { return std::array<float, 4>{float(c & 255), float(c >> 8 & 255), float(c >> 16 & 255), float(c >> 24)}; };
+    for (int k = 0; k < count; ++k) {
+        const auto color = channels(colors[k]), before = channels(colors[(k + count - 1) % count]);
+        for (int c = 0; c < 4; ++c) steps[k][c] = color[c] - before[c];
+    }
+    const std::array<float, 4> outside = channels(colors.back());
+    const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+
+    // Bir çizginin noktaları; `slope` kenarın eğimi, bir derece enlemde kaydığı boylam. Yatık kenar daha geniş yumuşar.
+    auto put_line = [&](double latitude, auto start, auto slope) {
+        stops_.clear();
+        double x = -1e300;  // yuvarlamadan ötürü bile geri gitmesin
+        for (int turn = from; turn <= to; ++turn) {
+            for (int k = 0; k < count; ++k) {
+                x = std::max(x, f.origin.x + (start(k) - shift + turn * 360.0 - f.west()) * f.view.scale);
+                const double half = kSoftness * (1 + std::fabs(slope(k))) / f.density;
+                stops_.push_back({x - half, {}}), stops_.push_back({x + half, {}});
             }
         }
-        fill_texture(night_, alphas);
-    }
-    const Frame& f = camera_.frame();
-    draw_texture(list, f, night_, -sun.longitude / 360, kNightColor);
+        // Çok yatık kenarın rampası komşu kenarı aşmaz; aşsa öbür kuşağın rengine bulaşırdı.
+        for (int i = 2; i < points; i += 2) stops_[i].x = std::max(stops_[i].x, stops_[i - 2].x);
+        for (int i = points - 3; i > 0; i -= 2) stops_[i].x = std::min(stops_[i].x, stops_[i + 2].x);
+        for (int i = 0; i < points; i += 2) {
+            for (int c = 0; c < 4; ++c) stops_[i].slope[c] = float(steps[i / 2 % count][c] / (stops_[i + 1].x - stops_[i].x)), stops_[i + 1].slope[c] = -stops_[i].slope[c];
+        }
+        std::sort(stops_.begin(), stops_.end(), [](const Stop& a, const Stop& b) { return a.x < b.x; });
+        std::array<double, 4> color{outside[0], outside[1], outside[2], outside[3]}, change{};  // float, yakında uzun aralıkta tonu kaydırır
+        const float y = float(f.origin.y + (north - latitude) * f.view.scale);
+        list->PrimReserve(0, points);
+        std::swap(line_, previous_line_), line_.clear();
+        double before = stops_[0].x;
+        for (const Stop& stop : stops_) {
+            int shown[4];
+            for (int c = 0; c < 4; ++c) {
+                color[c] += change[c] * (stop.x - before), change[c] += stop.slope[c];
+                shown[c] = std::clamp(int(std::lrint(color[c])), 0, 255);
+            }
+            list->PrimWriteVtx(ImVec2(float(stop.x), y), white, IM_COL32(shown[0], shown[1], shown[2], shown[3]));
+            line_.push_back(float(stop.x)), before = stop.x;
+        }
+    };
+    // Son iki çizginin arası
+    auto connect = [&] {
+        const ImDrawIdx below = list->_VtxCurrentIdx - points, above = below - points;
+        list->PrimReserve(6 * (points - 1), 0);
+        int unused = 6 * (points - 1);
+        for (int i = 0; i + 1 < points; ++i) {
+            const float *a = &previous_line_[i], *b = &line_[i];
+            if (std::max(a[1], b[1]) <= left || std::min(a[0], b[0]) >= right || std::max(a[1] - a[0], b[1] - b[0]) < 0.01f) continue;
+            for (ImDrawIdx index : {above + i, above + i + 1, below + i + 1, above + i, below + i + 1, below + i}) list->PrimWriteIdx(index);
+            unused -= 6;
+        }
+        list->PrimUnreserve(unused, 0);
+    };
 
+    // Uzaktan bakınca satırlar pikselden sıktır; düz giden bir aralıkta yalnız ilki ve sonuncusu çizilir. `low` ve `high`,
+    // aradaki satırların hepsine kBandBend'den yakın geçen doğruların eğimidir; her satır aralığı biraz daraltır.
+    auto next_row = [&](int row) {
+        std::array<double, PeriodCurves::kPeriods> low, high;
+        low.fill(-1e9), high.fill(1e9);
+        int next = row + 1;
+        for (; next < last && defined(row) && defined(next) && defined(next + 1); ++next) {
+            const double near = bands.latitudes[row] - bands.latitudes[next], far = bands.latitudes[row] - bands.latitudes[next + 1];
+            if (far * f.view.scale > kBandLine) break;
+            bool straight = true;
+            for (int k = 0; k < count; ++k) {
+                const double here = starts(next)[k] - starts(row)[k], slope = (starts(next + 1)[k] - starts(row)[k]) / far;
+                low[k] = std::max(low[k], (here - bend) / near), high[k] = std::min(high[k], (here + bend) / near);
+                straight &= slope >= low[k] && slope <= high[k];
+            }
+            if (!straight) break;
+        }
+        return next;
+    };
+    auto slope_between = [&](int row, int k) {  // satırla bir sonraki arasında
+        return (starts(row + 1)[k] - starts(row)[k]) / std::max(1e-9, bands.latitudes[row] - bands.latitudes[row + 1]);
+    };
+    // Satırın kendisinde: sıçramanın kenarı, sıçradığı için yatık sayılmaz.
+    auto slope_at = [&](int row, int k) {
+        const double above = row > 0 && defined(row - 1) ? slope_between(row - 1, k) : 1e9;
+        const double below = row + 1 < rows && defined(row + 1) ? slope_between(row, k) : 1e9;
+        const double least = std::min(std::fabs(above), std::fabs(below));
+        return least < 1e9 ? least : 0;
+    };
+    bool joined = false;  // son çizgi, bu satır aralığının üst kenarı
+    for (int row = first - 1, next; row < last; row = next) {
+        next = next_row(row);
+        if (!defined(row) || !defined(next)) {
+            joined = false;
+            continue;
+        }
+        const double high = bands.latitudes[row], height = high - bands.latitudes[next];
+        const double top = std::max(0.0, (high - north) / height), bottom = std::min(1.0, (high - south) / height);
+        const int lines = std::max(1, int(std::ceil((bottom - top) * height * f.view.scale / kBandLine)));
+        for (int i = joined ? 1 : 0; i <= lines; ++i) {
+            const double part = top + (bottom - top) * i / lines;
+            if (part <= 0 || part >= 1) {
+                const int at = part <= 0 ? row : next;
+                put_line(bands.latitudes[at], [&](int k) { return double(starts(at)[k]); }, [&](int k) { return slope_at(at, k); });
+            } else {
+                put_line(high - part * height, [&](int k) { return starts(row)[k] + part * (starts(next)[k] - starts(row)[k]); }, [&](int k) { return slope_between(row, k); });
+            }
+            if (i > 0) connect();
+        }
+        joined = true;
+    }
+}
+
+void MapView::draw_night(ImDrawList* list, const Location& sun) {
+    const Frame& f = camera_.frame();
     // Güneşin doğduğu ve battığı çizgi: tepe noktasından 90°50' uzaktaki çember.
     if (horizon_.empty() || horizon_sun_.latitude != sun.latitude || horizon_sun_.longitude != sun.longitude) {
+        if (!night_.count || std::fabs(sun.latitude - night_latitude_) > kNightDrift) night_ = night_bands(sun.latitude), night_latitude_ = sun.latitude;
         horizon_sun_ = sun, horizon_.clear();
         const double radius = (90 - kStandardHorizon) * kDegree, phi = sun.latitude * kDegree;
         for (int i = 0; i <= 360; ++i) {
@@ -516,6 +617,31 @@ void MapView::draw_night(ImDrawList* list, const Location& sun) {
             horizon_.push_back({latitude / kDegree, sun.longitude + longitude / kDegree});
         }
     }
+    draw_bands(list, night_, {kNightColor | ImU32(kNightVeil * 255) << IM_COL32_A_SHIFT, kNightColor}, -sun.longitude);  // gece, gündüz
+
+    // Batıştan sonra giderek koyulaşan karanlık bir dokudur: kenarı olmadığından büyütülünce de düzgün görünür.
+    // Güneş'in boylamına göredir; yer döndükçe kaydırılır, ancak mevsimle yeniden boyanır.
+    if (std::fabs(sun.latitude - twilight_latitude_) > 0.02) {
+        twilight_latitude_ = sun.latitude;
+        std::vector<unsigned char> alphas(kTwilightWidth * kTwilightHeight);
+        std::vector<float> hour(kTwilightWidth);
+        for (int x = 0; x < kTwilightWidth; ++x) {
+            hour[x] = float(std::cos(((x + 0.5) * 360 / kTwilightWidth - 180) * kDegree));
+        }
+        const float day = float(std::sin(kStandardHorizon * kDegree)), dark = float(std::sin(-18 * kDegree));
+        for (int y = 0; y < kTwilightHeight; ++y) {
+            double latitude = (90 - (y + 0.5) * 180 / kTwilightHeight) * kDegree;
+            float a = float(std::sin(latitude) * std::sin(sun.latitude * kDegree));
+            float b = float(std::cos(latitude) * std::cos(sun.latitude * kDegree));
+            for (int x = 0; x < kTwilightWidth; ++x) {
+                const float t = (day - (a + b * hour[x])) / (day - dark);  // güneşin yüksekliğinin sinüsünden
+                alphas[y * kTwilightWidth + x] = static_cast<unsigned char>(std::lround(std::clamp(t, 0.0f, 1.0f) * kTwilightVeil * 255));
+            }
+        }
+        fill_texture(twilight_, alphas);
+    }
+    draw_texture(list, f, twilight_, -sun.longitude / 360, kNightColor | IM_COL32_A_MASK);
+
     ImVec2 a = screen(horizon_[0].latitude, horizon_[0].longitude);
     for (std::size_t i = 1; i < horizon_.size(); ++i) {
         const ImVec2 b = screen(horizon_[i].latitude, horizon_[i].longitude);
@@ -541,28 +667,25 @@ ImU32 MapView::period_color(Period period) {
     return 0;
 }
 
-// Boyanan vakitleri ekran kartına yükler.
 void MapView::load_periods() {
-    if (!arrived(painting_)) return;
-    fill_texture(periods_, painting_.get());
-    periods_day_ = painting_day_, periods_method_ = painting_method_, periods_ready_ = true;
+    if (!arrived(measuring_)) return;
+    periods_ = measuring_.get(), periods_day_ = measuring_day_, periods_method_ = measuring_method_;
 }
 
 bool MapView::draw_periods(ImDrawList* list, double time, const Method& method) {
     const double midnight = std::floor(time / 86400) * 86400;
-    if (!painting_.valid() && (!periods_ready_ || periods_day_ != midnight || !(periods_method_ == method))) {
-        painting_day_ = midnight, painting_method_ = method;
-        worker_.start([painter = painter_, midnight, method] { painter->start(midnight, method); });
-        start_slices(worker_, kPeriodsHeight, [painter = painter_](int first, int last) { painter->paint(first, last); });
-        painting_ = worker_.start([painter = painter_] { return painter->take(); });
+    const bool ready = periods_.count;
+    if (!measuring_.valid() && (!ready || periods_day_ != midnight || !(periods_method_ == method))) {
+        measuring_day_ = midnight, measuring_method_ = method;
+        worker_.start([curves = curves_, midnight, method] { curves->start(midnight, method); });
+        start_slices(worker_, PeriodCurves::kRows, [curves = curves_](int first, int last) { curves->measure(first, last); });
+        start_slices(worker_, PeriodCurves::kRows, [curves = curves_](int first, int last) { curves->refine(first, last); });
+        measuring_ = worker_.start([curves = curves_] { return curves->take(); });
     }
-    if (!periods_ready_) return false;  // gün veya yöntem değişirken ise bir an önceki renkler kalır
-    // Kutbun ötesine, başlığın arkasına taşmasın.
-    const Frame& f = camera_.frame();
-    const float north = screen(90, f.view.longitude).y, south = screen(-90, f.view.longitude).y;
-    list->PushClipRect(ImVec2(float(f.origin.x), north), ImVec2(float(f.origin.x + f.size.x), south), true);
-    draw_texture(list, f, periods_, (time - midnight) / 86400 - 0.5);
-    list->PopClipRect();
+    if (!ready) return false;  // gün veya yöntem değişirken ise bir an önceki renkler kalır
+    std::vector<ImU32> colors;
+    for (int i = 0; i < PeriodCurves::kPeriods; ++i) colors.push_back((period_color(Period(i)) & ~IM_COL32_A_MASK) | ImU32(kPeriodsVeil * 255) << IM_COL32_A_SHIFT);
+    draw_bands(list, periods_, colors, (time - midnight) / 240);  // yer 240 saniyede bir derece döner
     return true;
 }
 

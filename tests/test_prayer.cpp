@@ -133,7 +133,7 @@ void test_estimation_limit() {
     }
     std::printf("  Takdir sınırının iki yanında yatsı farkı en çok %.0f dk\n", largest / 60);
     PrayerTimes real = *south.times({2027, 6, 21}, 3600), estimated = *north.times({2027, 6, 21}, 3600);
-    check(!real.estimated && estimated.estimated, "takdir 44,38 ile 44,39 arasında başlamalı");
+    check(!real.imsak_estimated && !real.yatsi_estimated && estimated.imsak_estimated && estimated.yatsi_estimated, "takdir 44,38 ile 44,39 arasında başlamalı");
     check(std::fabs(real.yatsi - estimated.yatsi) <= 60, "gündönümünde yatsı farkı %.0f sn",
           real.yatsi - estimated.yatsi);
 }
@@ -177,7 +177,7 @@ void test_methods() {
             check(outside <= 2, "%s %s %s: %s %.1f dk", row.at("place").c_str(), date.c_str(), row.at("method").c_str(),
                   i ? "yatsı" : "imsak", got[i]);
         }
-        limited += times->estimated;
+        limited += times->imsak_estimated || times->yatsi_estimated;
         const double asr = std::fabs(difference(times->ikindi, "asr") - 4);
         worst_asr = std::max(worst_asr, asr);
         check(asr <= 2, "%s %s: asr-ı sani %.1f dk", row.at("place").c_str(), date.c_str(), asr);

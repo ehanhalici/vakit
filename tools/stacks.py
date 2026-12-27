@@ -11,13 +11,13 @@ import subprocess
 
 # Yığında adı geçen ilk satır geçerlidir; ayrıntılı olan üsttedir.
 PARTS = [
-    ("Kıyı ve sınır çizgileri", r"MapView::draw_line"),
+    ("Kıyı ve sınır çizgileri", r"\bdraw_line\b|\badd_point\b|MapView::draw_line"),
     ("Yakın karanın dolgusu", r"MapView::(draw_ground|cut_rows)"),
     ("Harita katmanının kalanı", r"MapView::(paint_land|update_layer|draw_land)"),
     ("Yakın haritanın yüklenmesi", r"Borders::|load_detail|ground_color|water_color|World::elevation"),
-    ("Vakit renklerinin boyanması", r"paint_periods|PrayerCalendar"),
+    ("Vakit renklerinin hesabı", r"PeriodCurves|PrayerCalendar"),
     ("Yer adları", r"MapView::(draw_labels|find_labels)"),
-    ("Gece örtüsü", r"MapView::draw_night"),
+    ("Gece ve vakit renkleri", r"MapView::draw_(night|bands|periods)|night_bands"),
     ("İmlecin altındaki yer", r"\bdescribe\b|Places::nearest|World::country_at"),
     ("Vakit hesabı", r"calculate_day|sun_events|moon_events|solar_prayer_times|sun_path|iau[A-Z]"),
     ("Ekran kartına gönderme", r"RenderDrawData"),

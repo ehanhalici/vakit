@@ -37,10 +37,6 @@ constexpr double kSecondsPerDegree = 240;  // güneşin saat açısı saatte 15 
 static_assert(kOgleMargin == kIstivaHourAngle * kSecondsPerDegree);
 
 // Takdir
-// Yayımlanan tablolardan: takdir 44,382°'de yok (Mali Zvornik), 44,387°'de var (Cuneo).
-// Gündönümünde 16°'lik gerçek yatsı da takdirî yatsıyı bu enlemde (44,39°) geçmeye başlar;
-// daha güneyde zaten ondan erkendir.
-constexpr double kEstimationLatitude = 44.385;
 // Bu enlemin hem kuzeyinde hem güneyinde yeri olup tamamında 16° kullanılan ülkeler.
 // Diyanet'in listesindeki bütün ülkelerden birer yer 2027 tablolarıyla ölçülerek bulundu.
 // Kuzeyde küçük bir ucu olan Japonya ile Özbekistan güneyde 17° kullanıyor.
@@ -66,15 +62,23 @@ double asr_altitude(double noon_zenith, Asr asr) {
     return std::atan(1 / ((asr == Asr::Sani ? 2 : 1) + std::tan(noon_zenith * kDegree))) / kDegree;
 }
 
-// Güneşin 00:00 UTC'deki konumu yere bağlı değildir. Bir mevsimlik hesabın hemen bütün süresi
-// budur; saklanınca başka bir yerin mevsimi, haritada da bütün enlemlerinki hemen çıkar.
-SunEphemeris midnight_ephemeris(double midnight) {
+// `midnight`ten başlayarak `count` günün 00:00 UTC'sinde güneşin konumu; yere bağlı değildir. Bir mevsimlik hesabın
+// hemen bütün süresi budur; saklanınca başka bir yerin mevsimi, haritada da bütün enlemlerinki hemen çıkar.
+// Hepsi birden alınır: iş parçacıkları her gün için ayrı ayrı kilit beklemesin.
+std::vector<SunEphemeris> midnight_ephemerides(double midnight, int count) {
     static std::mutex mutex;
     static std::map<double, SunEphemeris> known;
+    std::vector<SunEphemeris> found;
+    found.reserve(count);
     std::lock_guard<std::mutex> lock(mutex);
-    if (auto found = known.find(midnight); found != known.end()) return found->second;
     if (known.size() > 5000) known.clear();
-    return known[midnight] = sun_ephemeris(midnight);
+    auto next = known.lower_bound(midnight);
+    for (int i = 0; i < count; ++i, ++next) {
+        const double day = midnight + i * kDay;
+        if (next == known.end() || next->first != day) next = known.emplace_hint(next, day, sun_ephemeris(day));
+        found.push_back(next->second);
+    }
+    return found;
 }
 
 double yatsi_altitude(const Location& location, std::string_view country) {
@@ -107,9 +111,8 @@ SolarPrayerTimes solar_prayer_times(Date date, const Location& location,
 PrayerCalendar::PrayerCalendar(const Location& location, std::string_view country, Method method)
     : location_(location), yatsi_altitude_(yatsi_altitude(location, country)), method_(method) {}
 
-PrayerCalendar::Day PrayerCalendar::solar_day(double midnight) const {
+PrayerCalendar::Day PrayerCalendar::solar_day(const SunEphemeris& at_midnight) const {
     const double latitude = location_.latitude;
-    const SunEphemeris at_midnight = midnight_ephemeris(midnight);
     const double mean_noon = kDay / 2 - location_.longitude * 240;
 
     const double declination = at_midnight.declination;
@@ -140,18 +143,18 @@ PrayerCalendar::Day PrayerCalendar::solar_day(double midnight) const {
         day.israk = always_low ? day.ogle : day.gunes;
         day.isfirar = always_low ? day.ogle : day.aksam;
     }
-    day.estimated = false;
+    day.imsak_estimated = day.yatsi_estimated = false;
     return day;
 }
 
 // İmsak ve yatsıyı gecenin seçilen payıyla sınırlar; oluşmayan alamet (NaN) da payın ucuna gelir.
 // Diyanet güneşin yerini günde bir alır; alaca karanlık ufka teğetken bu 15 dakikayı bulur. Burada
 // Diyanet'le birebirlik aranmadığından alamet, güneşin o andaki yeriyle bulunur.
-void PrayerCalendar::limit_twilight(double first_midnight) {
+void PrayerCalendar::limit_twilight(const std::vector<SunEphemeris>& midnights) {
     const double mean_noon = kDay / 2 - location_.longitude * 240;
-    auto crossing = [&](double midnight, double altitude, int side, double time) {
-        const SunEphemeris from = midnight_ephemeris(midnight), to = midnight_ephemeris(midnight + kDay);
-        for (int i = 0; i < 6; ++i) {
+    auto crossing = [&](std::size_t i, double altitude, int side, double time) {
+        const SunEphemeris &from = midnights[i], &to = midnights[i + 1];
+        for (int step = 0; step < 6; ++step) {
             const double part = time / kDay;
             const double declination = from.declination + part * (to.declination - from.declination);
             const double equation = from.equation_of_time + part * (to.equation_of_time - from.equation_of_time);
@@ -164,16 +167,15 @@ void PrayerCalendar::limit_twilight(double first_midnight) {
                : method_.high_latitude == HighLatitude::Seventh ? 1.0 / 7
                                                                 : -altitude / 60;
     };
-    double midnight = first_midnight - kDay;
-    for (Day& day : season_) {
-        midnight += kDay;
-        day.imsak = crossing(midnight, kImsakAltitude, -1, day.gunes);
-        day.yatsi = crossing(midnight, yatsi_altitude_, +1, day.aksam);
+    for (std::size_t i = 0; i < season_.size(); ++i) {
+        Day& day = season_[i];
+        day.imsak = crossing(i, kImsakAltitude, -1, day.gunes);
+        day.yatsi = crossing(i, yatsi_altitude_, +1, day.aksam);
         const double night = kDay + day.gunes - day.aksam;
         const double imsak = day.gunes - portion(kImsakAltitude) * night;
         const double yatsi = day.aksam + portion(yatsi_altitude_) * night;
-        if (!(day.imsak >= imsak)) day.imsak = imsak, day.estimated = true;
-        if (!(day.yatsi <= yatsi)) day.yatsi = yatsi, day.estimated = true;
+        if (!(day.imsak >= imsak)) day.imsak = imsak, day.imsak_estimated = true;
+        if (!(day.yatsi <= yatsi)) day.yatsi = yatsi, day.yatsi_estimated = true;
     }
 }
 
@@ -185,7 +187,8 @@ bool PrayerCalendar::build_season(int solstice_year) {
     const int middle = kSeasonHalf, count = 2 * kSeasonHalf + 1;
     std::vector<Day>& days = season_;
     days.clear();
-    for (int i = 0; i < count; ++i) days.push_back(solar_day(solstice + (i - middle) * kDay));
+    const std::vector<SunEphemeris> midnights = midnight_ephemerides(solstice - middle * kDay, count + 1);
+    for (int i = 0; i < count; ++i) days.push_back(solar_day(midnights[i]));
 
     // 1. Gece en az 5 saat: güneş ve akşam, öğleden en çok 9,5 saat uzaktadır.
     // Gündönümünde akşam da bu sınıra dayanıyorsa sınır günden güne geri
@@ -216,7 +219,7 @@ bool PrayerCalendar::build_season(int solstice_year) {
         days[i].aksam -= sooner, days[i].isfirar -= sooner;
     }
     if (method_.high_latitude != HighLatitude::Diyanet) {
-        limit_twilight(solstice - middle * kDay);
+        limit_twilight(midnights);
         return true;
     }
 
@@ -244,16 +247,15 @@ bool PrayerCalendar::build_season(int solstice_year) {
     // oluşmayan için 00:00 yayımlıyor. Boş kalan vakitleri aynı oranla dolduruyoruz.
     if (location_.latitude < 0) {
         for (int i = first; i <= last && !always_formed; ++i) {
-            days[i].estimated = true;
-            days[i].imsak = estimate[i - first].imsak;
-            if (std::isnan(days[i].yatsi)) days[i].yatsi = estimate[i - first].yatsi;
+            days[i].imsak = estimate[i - first].imsak, days[i].imsak_estimated = true;
+            if (std::isnan(days[i].yatsi)) days[i].yatsi = estimate[i - first].yatsi, days[i].yatsi_estimated = true;
         }
         return true;
     }
 
     // 3. Tedrici geçiş: gerçek vakit, takdirî vaktin 20 dakika uzağına geldiği
     // günden itibaren takdirî vakte doğrusal olarak yaklaşır.
-    auto approach = [&](int inner, int step, double Day::*prayer, int sign) {
+    auto approach = [&](int inner, int step, double Day::*prayer, bool Day::*estimated, int sign) {
         const double target = estimate[inner - first].*prayer;
         const double start = target - sign * kTransition;
         int outer = inner;
@@ -263,17 +265,17 @@ bool PrayerCalendar::build_season(int solstice_year) {
         }
         for (int i = outer; i != inner; i -= step) {
             days[i].*prayer = start + (target - start) * (i - outer) / (inner - outer);
-            days[i].estimated = true;
+            days[i].*estimated = true;
         }
     };
     for (auto [inner, step] : {std::pair{first, -1}, {last, +1}}) {
-        approach(inner, step, &Day::yatsi, +1);
-        approach(inner, step, &Day::imsak, -1);
+        approach(inner, step, &Day::yatsi, &Day::yatsi_estimated, +1);
+        approach(inner, step, &Day::imsak, &Day::imsak_estimated, -1);
     }
     for (int i = first; i <= last; ++i) {
         days[i].yatsi = estimate[i - first].yatsi;
         days[i].imsak = estimate[i - first].imsak;
-        days[i].estimated = true;
+        days[i].imsak_estimated = days[i].yatsi_estimated = true;
     }
     if (steady) {
         for (int i = middle + 1; i <= last; ++i) {
@@ -288,7 +290,7 @@ bool PrayerCalendar::build_season(int solstice_year) {
     return true;
 }
 
-std::optional<PrayerTimes> PrayerCalendar::times(Date date, double utc_offset) {
+std::optional<PrayerTimes> PrayerCalendar::times(Date date, double utc_offset, bool rounded) {
     const double midnight = unix_time(date);
     Day day;
     if (std::fabs(location_.latitude) > kEstimationLatitude) {
@@ -305,7 +307,7 @@ std::optional<PrayerTimes> PrayerCalendar::times(Date date, double utc_offset) {
         index = std::clamp(index, 0L, long(season_.size()) - 1);
         day = season_[index];
     } else {
-        day = solar_day(midnight);
+        day = solar_day(midnight_ephemerides(midnight, 1).front());
     }
 
     if (std::isnan(day.imsak) || std::isnan(day.yatsi)) return std::nullopt;
@@ -313,11 +315,11 @@ std::optional<PrayerTimes> PrayerCalendar::times(Date date, double utc_offset) {
     // Tarih çizgisi: öğle, istenen yerel güne düşmeli.
     double shift = -kDay * std::round((day.ogle + utc_offset - kDay / 2) / kDay);
     auto finish = [&](double time) {
-        return midnight + std::round((time + shift) / kMinute) * kMinute;
+        return midnight + (rounded ? std::round((time + shift) / kMinute) * kMinute : time + shift);
     };
     PrayerTimes times{finish(day.imsak),  finish(day.gunes), finish(day.ogle),
                       finish(day.ikindi), finish(day.aksam), finish(day.yatsi),
-                      finish(day.israk),  0,                 finish(day.isfirar), day.estimated};
+                      finish(day.israk),  0,                 finish(day.isfirar), day.imsak_estimated, day.yatsi_estimated};
     // 81 derecenin ötesinde takdirî 5 saatlik gündüz veya gece, gerçek alametleri aşabilir; sıra korunur.
     times.imsak = std::min(times.imsak, times.gunes);
     times.ikindi = std::min(times.ikindi, times.aksam);

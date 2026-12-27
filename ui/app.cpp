@@ -803,8 +803,9 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
             text(list, fonts.small, ImVec2(x, y + 59 * tight), status_color, status, 0.5f);
         }
         if (hovered) {
+            const bool estimated = (i == 0 && times.imsak_estimated) || (i == 5 && times.yatsi_estimated);
             const bool chosen = i == 3 ? method.asr != Asr::Evvel  // Diyanet takvimindeki saat değil
-                                       : (i == 0 || i == 5) && times.estimated && method.high_latitude != HighLatitude::Diyanet;
+                                       : estimated && method.high_latitude != HighLatitude::Diyanet;
             std::vector<Row> rows = {{chosen ? "Vakit" : "Diyanet", clock_text(time)}};
             const Details* details = stage.details();
             const SolarPrayerTimes sky = details ? details->solar : SolarPrayerTimes{};
@@ -820,7 +821,7 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
                 rows.push_back({"Gökte", "bugün oluşmuyor"});
             }
             if (i >= 1 && i <= 3 && kerahats[i - 1].from < kerahats[i - 1].to) rows.push_back({"Kerahat", clock_text(kerahats[i - 1].from) + " – " + clock_text(kerahats[i - 1].to)});
-            if (times.estimated && (i == 0 || i == 5)) rows.push_back({"", method.high_latitude == HighLatitude::Diyanet ? "takdir ile bulundu" : "yüksek enlem yöntemiyle"});
+            if (estimated) rows.push_back({"", method.high_latitude == HighLatitude::Diyanet ? "takdir ile bulundu" : "yüksek enlem yöntemiyle"});
             // Öbür vakitleri örtmesin diye şeridin üstünde; dar ekranda kenardan taşmaz.
             const float half = std::min(140.0f, layout.display.x / 2);
             ImGui::SetNextWindowPos(ImVec2(std::clamp(x, half, layout.display.x - half), layout.tall() ? low.y - 6 : corner.y - 72),
