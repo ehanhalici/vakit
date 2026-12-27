@@ -9,7 +9,8 @@ plugins {
 val output = file("../build/android")
 layout.buildDirectory.set(output.resolve("gradle"))
 
-// Yayın imzası isteğe bağlıdır: storeFile, storePassword, keyAlias, keyPassword. Depoya girmez.
+// Yayın imzası isteğe bağlıdır: storeFile, storePassword, keyAlias, keyPassword. Depoya girmez. Yoksa bilgisayardaki
+// deneme anahtarı kullanılır; onunla imzalanan paket Play'e yüklenemez ama önceki sürümlerin üstüne kurulur.
 val signing = Properties().apply {
     file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
@@ -65,7 +66,7 @@ android {
     buildTypes["release"].apply {
         isMinifyEnabled = true
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-        signingConfig = signingConfigs.findByName("release")
+        signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
     }
 }
 

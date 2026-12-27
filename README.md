@@ -2,6 +2,8 @@
 
 Dünyanın herhangi bir yeri için Güneş'in ve Ay'ın konumunu, Diyanet'e göre namaz vakitlerini ve hicri tarihi gösterir. İnternet gerektirmez.
 
+**[Son sürümü indir](https://github.com/ehanhalici/vakit/releases/latest)**: Linux (x86_64) ve Android 8.0 üstü için hazır paketler.
+
 ![Vakit](example.png)
 
 Haritada Güneş ve Ay o an tam tepede oldukları noktada durur; çizgiler önlerindeki 24 saatin yoludur. Yer adına basınca yer seçimi açılır; ad yazarak ya da haritaya tıklayarak yer seçilir. Yaklaştıkça il ve ilçe sınırları görünür. Gün çubuğu sürüklenerek başka bir saate, tarihe tıklanarak başka bir güne gidilir. Kaydırılan harita çift tıklayınca yeniden bütün dünyayı gösterir.
@@ -104,6 +106,15 @@ make -j8
 
 `--recursive` unutulduysa önce `git submodule update --init` çalıştırılır. Hesapları denetleyen testler `make -j8 test` ile çalışır.
 
+Aynısını, gereken ortamı kendisi açarak `compile.sh` de yapar. Kip yazılmazsa release, platform yazılmazsa Linux'tur:
+
+| Komut | Çıktısı |
+|---|---|
+| `./compile.sh` | `./main` |
+| `./compile.sh debug` | `build/debug/main` |
+| `./compile.sh release --android` | yayınlanan APK |
+| `./compile.sh debug --android` | deneme APK'sı |
+
 Depoya katkı verenler, her push'tan önce güncel saat dilimi listesini alan hook'u bir kez açar:
 
 ```bash
@@ -118,11 +129,11 @@ Uygulama Android 8.0 ve üstünde çalışır; internet, konum ve depolama izni 
 make android
 ```
 
-USB hata ayıklaması açık bir telefona `make android-install` kurar.
+Bu, geliştirirken kullanılan deneme paketidir; USB hata ayıklaması açık bir telefona `make android-install` kurar. Yayınlanan, küçültülmüş paketi `make android-apk` üretir.
 
 Ana ekrana eklenebilen yedi widget vardır: ikisi sıradaki vakti, biri aynısını ince şeritte, dördü altı vakti gösterir. Yer ve ayarlar uygulamada seçilenlerdir. Widget'lar arka planda çalışmaz: görünüşleri günde on kadar kez, vakit veya kerahat değişince yenilenir, geri sayımı Android'in kendi sayacı işletir. Uyuyan telefonu uyandırmazlar.
 
-`make android-release` Google Play'e yüklenecek paketi (AAB) üretir. Paket, `android/keystore.properties` dosyasında `storeFile`, `storePassword`, `keyAlias` ve `keyPassword` yazılıysa imzalanır; bu dosya depoya girmez.
+`make android-release` Google Play'e yüklenecek paketi (AAB) üretir. İmzası için `android/keystore.properties` dosyasına `storeFile`, `storePassword`, `keyAlias` ve `keyPassword` yazılır; bu dosya depoya girmez. Dosya yoksa paketler bilgisayardaki deneme anahtarıyla imzalanır, Play bunu kabul etmez.
 
 ### Başarım ölçümü
 
@@ -161,3 +172,9 @@ Sonuçlar `benchmark/` klasörüne yazılır.
 ```bash
 make analyze
 ```
+
+## Lisans
+
+Vakit özgür yazılımdır: isteyen, istediği amaçla, izin almadan ve adını anmadan kullanabilir, değiştirebilir, dağıtabilir, satabilir ([BSD Zero Clause](LICENSE)).
+
+İçindeki veriler ve kitaplıklar başkalarınındır ve kendi koşullarıyla gelir; GeoNames ile geoBoundaries verisini dağıtan, kaynağını yazmalıdır. Tam liste [data/lisanslar.txt](data/lisanslar.txt) dosyasındadır, iki pakette de bulunur.
