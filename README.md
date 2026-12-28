@@ -22,6 +22,14 @@ Yerleşim pencereye uyar: büyük pencerede vakitler solda iri yazılı bir list
 
 Konumlar, Uluslararası Astronomi Birliği'nin SOFA kütüphanesiyle hesaplanır. Ay'ın konumu ayrıca NASA JPL verisiyle düzeltilir (1900-2100). Sonuçlar NASA JPL Horizons ile karşılaştırıldığında fark yaklaşık 1 yay saniyesidir; bu, dolunayın görünen çapının 1800'de biri kadardır. Yerin dönüşündeki önceden bilinemeyen düzensizlik, saatlere en çok 1 saniye ekler.
 
+### Tutulmalar
+
+Tutulma günlerinde harita Güneş ile Ay'ı o anki hâlleriyle gösterir: Güneş tutulmasında Ay'ın gölgesi yeryüzünde gerçek yerinde karartır, Ay tutulmasında Ay bakır rengine döner. Gün çubuğunun altındaki ince şerit, tutulmanın seçili yerden görüldüğü süredir; üstündeki nokta en büyük andır. Tutulma kartına, kartların sığmadığı ekranda haritadaki tutulma düğmesine basınca mercek açılır: tutulmanın seçili yerden görünüşü ve beş aşaması. Gün çubuğu kaydırılınca o da değişir. Başka günlerde bunların hiçbiri görünmez.
+
+Ay'ın gölge konisi ve yerin gölgesi, yukarıdaki konumlardan hesaplanır; yerin gölgesi hava yüzünden %1 büyük alınır (Danjon). Ay'ın yalnız yarı gölgeden geçtiği tutulmalar gözle seçilmediğinden gösterilmez. NASA'nın 1901-2099 kataloğuyla karşılaştırıldı: yarı gölgedekiler dışındaki 738 tutulmanın hepsi bulunuyor, en büyük an en çok 5 saniye ayrılıyor. ABD Deniz Gözlemevi'nin 47 yer için verdiği başlangıç, en büyük an ve bitiş saatleriyle fark en çok 4 saniyedir.
+
+İlerideki tutulmaların saatinde bir pay daha vardır. Yer düzensiz yavaşlar ve ne kadar yavaşlayacağı önceden bilinemez; NASA ile karşılaştırma bundan etkilenmeyen zaman ölçeğindedir. Program, aradaki farkı bugünkü değerinde (69 saniye) tutar. Bu yüzden saatler yakın yıllarda birkaç saniye, NASA'nın öngörüsüne göre 2100'e doğru iki dakika kadar kayabilir.
+
 ### Namaz vakitleri
 
 Diyanet'in açıkladığı açılar ve temkin süreleri kullanılır:

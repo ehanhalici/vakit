@@ -60,6 +60,8 @@ void calculate_now(Now& out, const Location& location, const Day& that_day, doub
         const Overhead at = overhead(t);
         out.marks.push_back({t, at.sun, at.moon});
     }
+    out.eclipse.reset();
+    if (const auto& e = that_day.eclipse; e && time >= e->start && time < e->end) out.eclipse = {eclipse_view(e->solar, time, location), eclipse_view(e->solar, time)};
     out.religious = *std::find_if(that_day.religious, std::end(that_day.religious) - 1, [&](const ReligiousDay& d) { return time < d.end; });
 }
 
@@ -81,6 +83,11 @@ Scene SceneCalculator::scene(const Wanted& w) {
     out.yesterday = calendar_->times(utc_date(midnight - kDay), out.offset);
     out.sun = sun_events(out.date, location, out.offset);
     out.starts_light = sun_position(out.start, location).altitude > kStandardHorizon;
+    out.eclipse = find_eclipse(out.start, out.end, location);
+    if (const auto& e = out.eclipse; e && e->visible) {
+        const double times[] = {e->from, (e->from + e->peak) / 2, e->peak, (e->peak + e->to) / 2, e->to};
+        for (std::size_t i = 0; i < std::size(times); ++i) out.eclipse_steps[i] = {times[i], eclipse_view(e->solar, times[i], location)};
+    }
     for (int i = 0; i < 3; ++i) {
         const Date that = utc_date(midnight + (i - 1) * kDay);
         const HijriDate hijri = hijri_date(that);

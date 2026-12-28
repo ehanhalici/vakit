@@ -2,6 +2,7 @@
 // gösterdiğini Camera bilir, renk kuşaklarının yerini Bands; uzun süren işleri Worker yapar.
 #pragma once
 
+#include <cmath>
 #include <future>
 #include <memory>
 #include <optional>
@@ -45,6 +46,8 @@ public:
 
     void draw_land(ImDrawList* list);
     void draw_night(ImDrawList* list, const vakit::Location& subsolar);
+    // Güneş tutulurken Ay'ın yere düşen gölgesi
+    void draw_shadow(ImDrawList* list, double time);
     // Gecenin yerine: her yer, o anda içinde bulunduğu vaktin rengiyle. İlk hesap telefonda bir saniye
     // sürebildiğinden arka plandadır; renkler henüz hazır değilse çizmez ve false döner.
     bool draw_periods(ImDrawList* list, double time, const vakit::Method& method);
@@ -87,7 +90,7 @@ private:
     Worker& worker_;
     Camera camera_;
     bool hovered_ = false;
-    unsigned world_texture_ = 0, ground_ = 0, depth_ = 0, twilight_ = 0;
+    unsigned world_texture_ = 0, ground_ = 0, depth_ = 0, twilight_ = 0, shadow_ = 0;
     std::future<Detail> detail_loading_;
 
     // Kara ve sınırlar on binlerce noktadır. Görünenden geniş bir yüzeye bir kez çizilir (bkz. Camera::new_layer).
@@ -103,6 +106,7 @@ private:
     std::vector<int> visible_;  // find_labels'ın geçici listesi; belleği yeniden kullanılır
 
     double twilight_latitude_ = 1e9;        // alaca karanlık dokusu bu mevsim içindir
+    double shadow_time_ = NAN;              // gölge dokusu bu an içindir
     vakit::Location horizon_sun_;           // horizon_ bu tepe noktası içindir
     std::vector<vakit::Location> horizon_;  // Güneş'in doğduğu ve battığı çizgi
     Bands night_;                           // onun gece yanı

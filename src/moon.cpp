@@ -13,8 +13,6 @@ using namespace internal;
 
 namespace {
 
-constexpr double kAuKm = DAU / 1000;
-constexpr double kMoonRadiusKm = 1737.4;
 constexpr double kDay = DAYSEC;
 constexpr double kSynodicMonth = 29.530588853 * kDay;
 constexpr double kHorizonRefraction = 34.0 / 60;
@@ -37,14 +35,6 @@ void geocentric_moon(Jd tt, double pv[2][3]) {
     }
 }
 
-Direction moon_direction(Jd tt, const iauASTROM& astrom) {
-    double heliocentric[2][3], earth[2][3], moon[2][3];
-    iauEpv00(tt.day, tt.fraction, heliocentric, earth);
-    geocentric_moon(tt, moon);
-    iauPvppv(earth, moon, moon);
-    return apparent_direction(moon, astrom);
-}
-
 // Ay olaylarının kökü: işareti [low, high] içinde değişen işlev, 1 ms.
 template <class Function>
 double root(Function function, double low, double high) {
@@ -57,6 +47,14 @@ double root(Function function, double low, double high) {
 }
 
 }  // namespace
+
+Direction internal::moon_direction(Jd tt, const iauASTROM& astrom) {
+    double heliocentric[2][3], earth[2][3], moon[2][3];
+    iauEpv00(tt.day, tt.fraction, heliocentric, earth);
+    geocentric_moon(tt, moon);
+    iauPvppv(earth, moon, moon);
+    return apparent_direction(moon, astrom);
+}
 
 MoonPosition moon_position(double time, const Location& location,
                            const Atmosphere& atmosphere, const EarthOrientation& earth) {

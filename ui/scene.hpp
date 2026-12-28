@@ -8,6 +8,7 @@
 // bir yerin veya günün ayrıntısı başkasınınkiyle hiç görünmez.
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <future>
 #include <memory>
@@ -15,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/eclipse.hpp"
 #include "../src/hijri.hpp"
 #include "../src/moon.hpp"
 #include "../src/prayer.hpp"
@@ -40,6 +42,12 @@ struct ReligiousDay {
     vakit::HijriMonth month;
 };
 
+// Tutulmanın seçilen yerden görünüşü: başı, ortası, en büyük anı, ortası, sonu
+struct EclipseStep {
+    double time;
+    vakit::EclipseView view;
+};
+
 // Seçilen yere ve güne bağlı sonuçlar
 struct Day {
     vakit::Date date;
@@ -49,6 +57,8 @@ struct Day {
     std::optional<vakit::PrayerTimes> diyanet, tomorrow, yesterday;
     ReligiousDay religious[3];  // önceki, bu ve sonraki gün
     bool starts_light;  // gün başlarken Güneş ufkun üstünde
+    std::optional<vakit::Eclipse> eclipse;  // o gün dünyanın herhangi bir yerinde
+    std::array<EclipseStep, 5> eclipse_steps{};  // eclipse->visible ise
 };
 
 // Yolların üstünde, seçili yerin saatiyle her kMarkStep'te bir
@@ -67,6 +77,11 @@ struct Now {
     std::vector<vakit::Location> sun_path, moon_path;  // önümüzdeki 24 saat
     std::vector<Mark> marks;
     ReligiousDay religious;
+    // Yalnız dünyanın bir yerinde tutulma sürerken: seçilen yerin göğünde ve yer merkezinden
+    struct Eclipse {
+        vakit::EclipseView here, center;
+    };
+    std::optional<Eclipse> eclipse;
 };
 
 // Evreler, aralarından biri geçilene dek aynı kalır.

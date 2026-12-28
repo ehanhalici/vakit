@@ -1,4 +1,4 @@
-// sun.cpp ve moon.cpp'nin ortak zaman ölçeği ve indirgeme adımları. Dışa açık değildir.
+// sun.cpp, moon.cpp ve eclipse.cpp'nin ortak zaman ölçeği ve indirgeme adımları. Dışa açık değildir.
 #pragma once
 
 #include "sofa.h"
@@ -7,6 +7,8 @@
 namespace vakit::internal {
 
 constexpr double kUnixEpochJd = 2440587.5;
+constexpr double kAuKm = 149597870.7;
+constexpr double kMoonRadiusKm = 1737.4;
 
 struct Jd {  // SOFA'nın iki parçalı tarihi
     double day, fraction;
@@ -31,6 +33,7 @@ Direction apparent_direction(const double barycentric[2][3], const iauASTROM& as
 void to_cirs(const Direction& direction, const iauASTROM& astrom, double* ra, double* dec);
 
 Direction sun_direction(Jd tt, const iauASTROM& astrom);
+Direction moon_direction(Jd tt, const iauASTROM& astrom);
 
 // Yer merkezinden görünen cismin yeryüzünde tam tepede olduğu nokta.
 Location overhead_point(const Direction& direction, const iauASTROM& astrom, Jd utc);

@@ -44,6 +44,11 @@ bool same(const std::optional<PrayerTimes>& a, const std::optional<PrayerTimes>&
            std::all_of(std::begin(kPrayerTimes), std::end(kPrayerTimes), [&](auto time) { return (*a).*time == (*b).*time; });
 }
 
+bool same(const std::optional<Eclipse>& a, const std::optional<Eclipse>& b) {
+    if (!a || !b) return !a && !b;
+    return a->solar == b->solar && a->start == b->start && a->end == b->end && a->visible == b->visible && a->from == b->from && a->to == b->to && a->covered == b->covered;
+}
+
 // Görünen yer, yöntem ve gün için olması gereken; işçisiz ve önbelleksiz, bir kez hesaplanır.
 const Scene& expected(const Scene& shown) {
     thread_local std::map<std::tuple<std::string, int, double>, Scene> known;
@@ -62,6 +67,9 @@ void verify(const Stage& stage) {
     const Day& right = expected(scene).day;
     check(scene.day.offset == right.offset && same(scene.day.diyanet, right.diyanet) && same(scene.day.yesterday, right.yesterday) && same(scene.day.tomorrow, right.tomorrow),
           "%s %d-%d-%d: vakitler başka bir yerin, yöntemin veya günün", scene.spot.name.c_str(), day.year, day.month, day.day);
+    const auto& eclipse = scene.day.eclipse;
+    check(same(eclipse, right.eclipse), "%s %d-%d-%d: tutulma başka bir yerin veya günün", scene.spot.name.c_str(), day.year, day.month, day.day);
+    check(scene.now.eclipse.has_value() == (eclipse && scene.time >= eclipse->start && scene.time < eclipse->end), "tutulma, sürmediği anda görünüyor veya sürerken görünmüyor");
     const Details* details = stage.details();
     if (!details) return;
     check(same(*details, *expected(scene).details), "%s %d-%d-%d: ayrıntılar başka bir yerin veya günün", scene.spot.name.c_str(), day.year, day.month, day.day);
@@ -83,12 +91,12 @@ void settle(Stage& stage, Worker& worker, double clock) {
     for (int i = 0; i < 20; ++i) stage.update(worker, clock, 3), check(!stage.calculating() && !stage.detailing(), "iş bitti ama hesap yineleniyor");
 }
 
-void test_random(unsigned seed) {
+void test_random(unsigned seed, Date first) {
     std::mt19937 random(seed);
     auto pick = [&](int count) { return int(random() % unsigned(count)); };
     Worker worker;
     Stage stage;
-    double clock = unix_time({2026, 3, 28}) + pick(86400);  // yaz saatine geçiş yakın
+    double clock = unix_time(first) + pick(86400);
     auto choose = [&](const Place& place) { stage.wanted.spot = spot_of(place), stage.wanted.zone = TimeZone(zones, place.zone), stage.wanted.changed = true; };
     choose(kPlaces[0]);
     stage.open(clock);
@@ -164,7 +172,9 @@ int main() {
     test_clock_change();
     // Aynı anda birkaç uygulama gibi: motorun ortak önbellekleri de sınanır.
     std::vector<std::thread> users;
-    for (unsigned seed = 1; seed <= 4; ++seed) users.emplace_back(test_random, seed);
+    // Yaz saatine geçiş, Güneş tutulması ve Ay tutulması yakınken.
+    const Date days[] = {{2026, 3, 28}, {2027, 8, 2}, {2026, 3, 28}, {2028, 12, 31}};
+    for (unsigned i = 0; i < 4; ++i) users.emplace_back(test_random, i + 1, days[i]);
     for (std::thread& user : users) user.join();
     return report("test_scene");
 }

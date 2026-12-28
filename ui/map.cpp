@@ -5,6 +5,8 @@
 #include <cmath>
 #include <thread>
 
+#include "../src/eclipse.hpp"
+
 using namespace vakit;
 
 namespace {
@@ -13,6 +15,7 @@ constexpr double kDegree = 0.017453292519943295;  // radyan
 constexpr int kDetailWidth = 2160;  // yakındaki kara ve su dokuları; rakım verisi bu kadar ayrıntılı
 constexpr int kTwilightWidth = 1024, kTwilightHeight = 512;
 constexpr float kNightVeil = 0.24f, kTwilightVeil = 0.47f;  // batışta birden kararan, -18 dereceye kadar eklenen
+constexpr float kShadowVeil = 0.86f;   // tam tutulmanın karanlığı
 constexpr float kPeriodsVeil = 0.62f;  // altındaki kara ve deniz seçilsin
 // Ölçekler dp / derecedir.
 constexpr double kProvinceScale = 35, kDistrictScale = 130;  // bundan yakında il, ilçe sınırı görünür
@@ -249,6 +252,7 @@ void MapView::upload(const std::vector<ImU32>& world) {
     ground_ = depth_ = 0;  // gerekince yeniden yüklenir
     canvas_.forget(), layered_ = {};
     twilight_ = make_texture(false), twilight_latitude_ = 1e9;  // yeniden boyansın
+    shadow_ = make_texture(false), shadow_time_ = NAN;
 }
 
 void MapView::release() {
@@ -648,6 +652,19 @@ void MapView::draw_night(ImDrawList* list, const Location& sun) {
         if (std::fabs(a.x - b.x) < 180 * f.view.scale) list->AddLine(a, b, IM_COL32(214, 181, 122, 90), 1.2f);
         a = b;
     }
+}
+
+void MapView::draw_shadow(ImDrawList* list, double time) {
+    if (!(std::fabs(time - shadow_time_) < 15)) {  // gölge o sürede dokunun bir noktasından az kayar
+        shadow_time_ = time;
+        std::vector<unsigned char> alphas = eclipse_shadow(time, kTwilightWidth, kTwilightHeight);
+        // Göz karanlığa alışır: az örtülmüş Güneş'in farkı da seçilsin.
+        unsigned char veil[256];
+        for (int i = 0; i < 256; ++i) veil[i] = static_cast<unsigned char>(std::lround(std::pow(i / 255.0, 0.8) * kShadowVeil * 255));
+        for (unsigned char& alpha : alphas) alpha = veil[alpha];
+        fill_texture(shadow_, alphas);
+    }
+    draw_texture(list, camera_.frame(), shadow_, 0, kNightColor | IM_COL32_A_MASK);
 }
 
 // Gün boyunca akan bir tayf: siyah gece, mor sabah, yeşil kuşluk, sarı öğle, turuncu ikindi, lacivert akşam.

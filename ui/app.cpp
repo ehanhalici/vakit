@@ -21,6 +21,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"  // GetInputTextState
+#include "../src/eclipse.hpp"
 #include "../src/places.hpp"
 #include "../src/prayer.hpp"
 #include "../src/settings.hpp"
@@ -53,6 +54,7 @@ constexpr ImU32 kText = IM_COL32(236, 234, 228, 255), kDim = IM_COL32(146, 153, 
 constexpr ImU32 kAccent = IM_COL32(214, 181, 122, 255), kHover = IM_COL32(255, 255, 255, 13), kCurrent = IM_COL32(214, 181, 122, 24);
 constexpr ImU32 kKerahat = IM_COL32(236, 104, 92, 255), kKerahatCell = IM_COL32(236, 104, 92, 34), kKerahatBar = IM_COL32(240, 66, 54, 255);
 constexpr ImU32 kSunColor = IM_COL32(232, 200, 134, 255), kMoonColor = IM_COL32(204, 211, 223, 255);
+constexpr ImU32 kCopper = IM_COL32(222, 124, 82, 255), kCopperDeep = IM_COL32(126, 56, 40, 255);  // tutulan Ay
 constexpr float kPlaceWidth = 350;  // geniş yerleşimde yer bilgisinin sütunu
 constexpr double kNearKm = 3;       // bu kadar yakındaysa yerin kendisi sayılır
 constexpr double kOpenSeaKm = 150;  // kıyıdan bundan uzakta yerin saat dilimi kullanılmaz
@@ -240,6 +242,31 @@ std::string event_text(const SunEvent& event) {
     return event.status == EventStatus::Occurs ? clock_text(event.time) : "yok";
 }
 
+// O günün tutulması. Seçili yerden bu yerel günde görülmüyorsa başka bir gün görülüyordur, bugün sayılmaz.
+const Eclipse* todays_eclipse() {
+    const auto& e = day.eclipse;
+    return e && (!e->visible || (e->from < day.end && e->to > day.start)) ? &*e : nullptr;
+}
+// Seçili anda dünyanın bir yerinde süren tutulma
+const Eclipse* ongoing_eclipse() { return now.eclipse && day.eclipse ? &*day.eclipse : nullptr; }
+// Seçili anda buradan görünüşü; görünmüyorsa yok
+const EclipseView* view_from_here(const Eclipse& e) { return now.eclipse && e.visible && now.time >= e.from && now.time < e.to ? &now.eclipse->here : nullptr; }
+
+const char* eclipse_title(const Eclipse& e) { return e.solar ? "Güneş tutulması" : "Ay tutulması"; }
+ImU32 eclipse_color(const Eclipse& e) { return e.solar ? kSunColor : kCopper; }
+
+// "%41"; tam örtülmeden %100 yazılmaz.
+std::string covered_text(double covered) { return format("%%%d", covered >= 1 ? 100 : std::min(99, int(std::lround(covered * 100)))); }
+
+// Tutulmanın seçili andaki durumu
+std::string eclipse_status(const Eclipse& e) {
+    if (!e.visible) return "buradan görünmez";
+    if (now.time < e.from) return "başlangıç " + clock_text(e.from);
+    if (now.time >= e.to) return "bitiş " + clock_text(e.to);
+    if (e.full() && now.time >= e.full_from && now.time < e.full_to) return e.annular ? "halkalı tutulma" : "tam tutulma";
+    return covered_text(now.eclipse ? now.eclipse->here.covered : 0) + (e.solar ? " örtülü" : " gölgede");
+}
+
 constexpr const char* kPending = "…";  // ayrıntılar henüz hesaplanıyor
 
 int whole_minutes(double seconds) { return int(std::ceil(seconds / 60)); }
@@ -417,9 +444,87 @@ void draw_moon(ImDrawList* list, ImVec2 center, float radius) {
     }
 }
 
+// Kenara doğru yumuşakça sönen hâle, diskin `reach` katına kadar
+void draw_glow(ImDrawList* list, ImVec2 center, float radius, ImU32 color, float strength, float reach) {
+    constexpr int kLayers = 16;
+    const ImU32 layer = (color & 0x00FFFFFF) | ImU32(std::lround(12 * strength)) << IM_COL32_A_SHIFT;
+    for (int i = kLayers; i > 0; --i) list->AddCircleFilled(center, radius * (1 + (reach - 1) * std::pow(float(i) / kLayers, 1.8f)), layer, 48);
+}
+
 void draw_sun(ImDrawList* list, ImVec2 center, float radius) {
     for (int i = 6; i > 0; --i) list->AddCircleFilled(center, radius * (1 + i * 0.3f), IM_COL32(232, 200, 134, 11), 48);
     list->AddCircleFilled(center, radius, IM_COL32(244, 220, 166, 255), 48);
+}
+
+// İki dairenin ortak alanını yola ekler; yoksa false.
+bool path_overlap(ImDrawList* list, ImVec2 a, float a_radius, ImVec2 b, float b_radius) {
+    constexpr float pi = 3.14159265f;
+    const float distance = std::hypot(b.x - a.x, b.y - a.y);
+    if (distance >= a_radius + b_radius) return false;
+    if (distance <= std::fabs(a_radius - b_radius)) {
+        list->PathArcTo(a_radius < b_radius ? a : b, std::min(a_radius, b_radius), 0, 2 * pi * 63 / 64, 63);
+        return true;
+    }
+    const float toward = std::atan2(b.y - a.y, b.x - a.x);
+    auto half = [&](float near, float far) { return std::acos(std::clamp((distance * distance + near * near - far * far) / (2 * distance * near), -1.0f, 1.0f)); };
+    const float at_a = half(a_radius, b_radius), at_b = half(b_radius, a_radius);
+    list->PathArcTo(a, a_radius, toward - at_a, toward + at_a, 40);
+    list->_Path.pop_back();  // iki yayın uçları aynı noktadır
+    list->PathArcTo(b, b_radius, toward + pi - at_b, toward + pi + at_b, 40);
+    list->_Path.pop_back();
+    return true;
+}
+
+// Yoldaki alanı `from` ile `to` arasında renk değiştirerek doldurur.
+void fill_shaded(ImDrawList* list, ImVec2 from, ImU32 from_color, ImVec2 to, ImU32 to_color) {
+    const int start = list->VtxBuffer.Size;
+    list->PathFillConvex(IM_COL32_WHITE);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(list, start, list->VtxBuffer.Size, from, to, from_color, to_color);
+}
+
+ImVec2 cover_center(ImVec2 center, float radius, const EclipseView& view) { return ImVec2(center.x + float(view.x) * radius, center.y - float(view.y) * radius); }
+
+// Ay'ın örttüğü Güneş. Ay'ın karanlık yüzü `frame` dairesinin içinde görünür.
+void draw_eclipsed_sun(ImDrawList* list, ImVec2 center, float radius, const EclipseView& view, ImVec2 frame, float frame_radius) {
+    list->AddCircleFilled(center, radius, IM_COL32(250, 228, 176, 255), 64);
+    if (path_overlap(list, cover_center(center, radius, view), float(view.ratio) * radius, frame, frame_radius)) list->PathFillConvex(IM_COL32(15, 18, 25, 255));
+}
+
+// Yerin gölgesine giren Ay: gölgenin dışı ona yaklaştıkça söner, içi bakır rengine döner.
+void draw_eclipsed_moon(ImDrawList* list, ImVec2 center, float radius, const EclipseView& view) {
+    const ImVec2 shadow = cover_center(center, radius, view);
+    const float size = float(view.ratio) * radius, distance = std::max(std::hypot(center.x - shadow.x, center.y - shadow.y), 0.001f);
+    const ImVec2 out((center.x - shadow.x) / distance, (center.y - shadow.y) / distance);
+    auto along = [&](float far) { return ImVec2(shadow.x + out.x * far, shadow.y + out.y * far); };
+    path_overlap(list, center, radius, center, radius);
+    fill_shaded(list, along(size), IM_COL32(98, 102, 110, 255), along(size + 1.3f * radius), kMoonColor);
+    if (path_overlap(list, center, radius, shadow, size)) fill_shaded(list, along(size), kCopper, shadow, kCopperDeep);
+}
+
+// Kartlardaki ve düğmedeki küçük simge, hâlesiz
+void draw_eclipse_icon(ImDrawList* list, ImVec2 center, float radius, bool solar, const EclipseView& view) {
+    if (!solar) return draw_eclipsed_moon(list, center, radius, view);
+    draw_eclipsed_sun(list, center, radius, view, center, radius);
+    list->AddCircle(center, radius, IM_COL32(232, 200, 134, 90), 48, 1);
+}
+
+// Haritadaki simge; tutulma sürmüyorsa cismin kendisi.
+void draw_body(ImDrawList* list, ImVec2 center, float radius, bool solar) {
+    const Eclipse* const eclipse = ongoing_eclipse();
+    if (!now.eclipse || !eclipse || eclipse->solar != solar) return solar ? draw_sun(list, center, radius) : draw_moon(list, center, radius);
+    EclipseView view = now.eclipse->center;
+    if (solar) {
+        // Yer merkezinden Ay, Güneş'e hiç değmeyebilir veya onu bütün örtebilir; simge ikisinde de hilal kalır.
+        const double distance = std::hypot(view.x, view.y), shown = std::clamp(distance, 0.5, 1.0);
+        const double x = distance > 0.01 ? view.x / distance : 0, y = distance > 0.01 ? view.y / distance : 1;
+        view = {x * shown, y * shown, 1.06, 0};
+        draw_glow(list, center, radius, kSunColor, 1, 2.5f);
+        draw_eclipsed_sun(list, center, radius, view, center, 3 * radius);
+    } else {
+        draw_glow(list, center, radius, kCopper, float(view.covered), 2.5f);
+        list->AddCircleFilled(center, radius + 2, IM_COL32(11, 14, 20, 150), 48);
+        draw_eclipsed_moon(list, center, radius, view);
+    }
 }
 
 // Dokunulan yere hemen konur; vakitleri hesaplanınca gelir.
@@ -444,12 +549,47 @@ LabelBox settings_button() {
     return {right - kButton, bottom - kButton, right, bottom};
 }
 
+bool eclipse_open = false;  // tutulmanın merceği
+
+// Güneş ve Ay kartları sığmayan ekranda tutulmayı haber veren düğme; dar ekranda adı kısalır.
+struct EclipseButton {
+    LabelBox box;
+    std::string text;
+    bool icon;
+};
+std::optional<EclipseButton> eclipse_button() {
+    const Eclipse* e = mode == Mode::Sky && layout.cards == 0 ? todays_eclipse() : nullptr;
+    if (!e || !e->visible) return {};
+    const LabelBox before = periods_button();
+    const float left = before.right + 6, limit = (layout.wide() ? layout.map_high.x - kMargin : settings_button().left) - 6;
+    EclipseButton button{{left, before.top, 0, before.bottom}, {}, true};
+    for (const std::string& text : {std::string(eclipse_title(*e)) + "  " + clock_text(e->from) + " – " + clock_text(e->to), std::string(eclipse_title(*e)), std::string("Tutulma")}) {
+        button.text = text, button.box.right = left + text_width(fonts.small, text) + 60;
+        if (button.box.right <= limit) return button;
+    }
+    button.icon = false, button.box.right -= 19;
+    return button;
+}
+
+constexpr float kViewWidth = 336, kViewHeight = 112;  // tutulma merceğinin sığdığı en dar yer
+
+// Kartları olmayan ekranda açılan merceğin kutusu, düğmenin üstünde
+constexpr float kLensEdge = 4;
+LabelBox lens_box(const LabelBox& button) {
+    const float unit = layout.display.y >= 600 && layout.display.x >= 600 ? 1.3f : 1, left = layout.map_low.x + kMargin, bottom = button.top - 5;
+    return {left, bottom - kViewHeight * unit - 2 * kLensEdge, left + std::min(kViewWidth * unit + 2 * kLensEdge, layout.map_width() - 2 * kMargin), bottom};
+}
+
 // Yazıların etrafındakiler; Güneş ve Ay sonradan eklenir.
 LabelScene label_scene(const MapView& map, float ceiling) {
     LabelScene scene;
     scene.area = {layout.map_low.x, ceiling, layout.map_high.x, layout.panel};
     scene.buttons = {periods_button()};
     if (!layout.wide()) scene.buttons.push_back(settings_button());
+    if (const auto button = eclipse_button()) {
+        scene.buttons.push_back(button->box);
+        if (eclipse_open) scene.buttons.push_back(lens_box(button->box));
+    }
     const Location& place = wanted.spot.location;
     const ImVec2 pin = map.screen(place.latitude, place.longitude);
     scene.pin_x = pin.x, scene.pin_y = pin.y;
@@ -542,11 +682,13 @@ void draw_sky(ImDrawList* list, MapView& map) {
         scene.bodies = {around(sun, radius)};
         const Labels labels = place_labels(scene);
         draw_pin(list, map, &labels);
-        draw_sun(list, sun, radius);
+        draw_body(list, sun, radius, true);
         if (map.hovered() && near_mouse(sun, 22)) sun_tooltip();
         return;
     }
+    const Eclipse* const eclipse = ongoing_eclipse();
     map.draw_night(list, now.subsolar);
+    if (eclipse && eclipse->solar) map.draw_shadow(list, now.time);
     map.draw_path(list, now.sun_path, kSunColor);
     map.draw_path(list, now.moon_path, kMoonColor);
     ImVec2 sun = map.screen(now.subsolar.latitude, now.subsolar.longitude);
@@ -559,9 +701,9 @@ void draw_sky(ImDrawList* list, MapView& map) {
     auto side = [&](float y, bool above, float height) { return above ? y - height > ceiling : y + height > layout.panel; };
     const bool sun_above = now.subsolar.latitude >= now.sublunar.latitude;
 
-    const char* phase = kPhases[int(phase_name(now.phase))];
-    const std::string bright = format("%%%.0f aydınlık", now.phase.illuminated * 100);
-    const float sun_radius = 11 * size, moon_radius = 13 * size;
+    const char* phase = eclipse ? eclipse_title(*eclipse) : kPhases[int(phase_name(now.phase))];
+    const std::string bright = eclipse ? eclipse_status(*eclipse) : format("%%%.0f aydınlık", now.phase.illuminated * 100);
+    const float sun_radius = (eclipse && eclipse->solar ? 15 : 11) * size, moon_radius = (eclipse ? 16 : 13) * size;
     LabelScene scene = label_scene(map, ceiling);
     scene.bodies = {around(sun, sun_radius), around(moon, moon_radius + 3)};
     scene.moon = layout.cards == 0 && overlap(around(moon, moon_radius), {layout.map_low.x, layout.map_low.y, layout.map_high.x, layout.panel}) > 0;  // kart varsa evre orada yazılı
@@ -569,6 +711,7 @@ void draw_sky(ImDrawList* list, MapView& map) {
     scene.light_width = text_width(fonts.small, bright), scene.light_top = kPhaseLine;
     scene.phase_width = std::max(text_width(fonts.body, phase), scene.light_width), scene.phase_height = kPhaseLine + fonts.small->FontSize;
     const Labels labels = place_labels(scene);
+    std::vector<LabelBox> hours;  // yazılan saatler; yollar üst üsteyken biri okunsun
     auto marks = [&](Location Mark::*point, ImVec2 body, ImU32 color, float down) {
         for (const Mark& mark : now.marks) {
             if (sparse && std::llround((mark.time + day.offset) / kMarkStep) % 2) continue;
@@ -579,20 +722,24 @@ void draw_sky(ImDrawList* list, MapView& map) {
             const float half = text_width(fonts.small, clock_text(mark.time)) / 2;
             const LabelBox box{p.x - half, p.y + down + 3, p.x + half, p.y + down + fonts.small->FontSize - 3};
             if (overlap(box, labels.name) + overlap(box, labels.phase) + overlap(box, labels.light) + overlap(box, around(ImVec2(scene.pin_x, scene.pin_y), 9)) > 0) continue;
+            if (std::any_of(hours.begin(), hours.end(), [&](const LabelBox& other) { return overlap(box, other) > 0; })) continue;
+            hours.push_back(box);
             map_text(list, fonts.small, ImVec2(p.x, p.y + down), (color & 0x00FFFFFF) | 190u << IM_COL32_A_SHIFT, clock_text(mark.time), 0.5f);
         }
     };
     marks(&Mark::sun, sun, kSunColor, side(sun.y, sun_above, 24) ? -24.0f : 6.0f);
     marks(&Mark::moon, moon, kMoonColor, side(moon.y, !sun_above, 24) ? -24.0f : 6.0f);
     draw_pin(list, map, &labels);
-    draw_sun(list, sun, sun_radius);
-    draw_moon(list, moon, moon_radius);
-    if (map.hovered() && near_mouse(moon, 22)) moon_tooltip();
+    draw_body(list, sun, sun_radius, true);
+    if (!eclipse || !eclipse->solar) draw_body(list, moon, moon_radius, false);  // Güneş'i örterken onun simgesindedir
+    if (map.hovered() && near_mouse(moon, 22) && !(eclipse && eclipse->solar)) moon_tooltip();
     else if (map.hovered() && near_mouse(sun, 22)) sun_tooltip();
     if (!scene.moon) return;
+    // Mercek haritayı kaplıyorsa yazı kenarından taşmasın; aynı bilgi mercekte de var.
+    if (const auto button = eclipse_open ? eclipse_button() : std::nullopt; button && overlap(labels.phase, lens_box(button->box)) > 0) return;
     const float middle = (labels.phase.left + labels.phase.right) / 2;
     map_text(list, fonts.body, ImVec2(middle, labels.phase.top), kText, phase, 0.5f);
-    map_text(list, fonts.small, ImVec2(middle, labels.light.top), kDim, bright, 0.5f);
+    map_text(list, fonts.small, ImVec2(middle, labels.light.top), eclipse ? eclipse_color(*eclipse) : kDim, bright, 0.5f);
 }
 
 constexpr ImGuiWindowFlags kPlain = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
@@ -774,6 +921,20 @@ void show_timeline(ImDrawList* list, ImVec2 corner, float width) {
                 const float cut = std::round(corner.x + x * width);
                 list->AddRectFilled(ImVec2(cut - 1, corner.y), ImVec2(cut + 1, corner.y + height), kInk);
             }
+        }
+    }
+    if (const Eclipse* e = todays_eclipse(); e && e->visible) {  // altında tutulmanın süresi ve en büyük anı
+        auto position = [&](double time) { return corner.x + width * float(std::clamp((time - day.start) / length, 0.0, 1.0)); };
+        const float top = corner.y + height + 4, from = position(e->from), to = std::max(position(e->to), from + 3);
+        list->AddRectFilled(ImVec2(from, top), ImVec2(to, top + 3), eclipse_color(*e), 1.5f);
+        if (e->peak >= day.start && e->peak < day.end) {
+            const ImVec2 peak(position(e->peak), top + 1.5f);
+            list->AddCircleFilled(peak, 4, kInk, 16), list->AddCircleFilled(peak, 2.6f, kText, 16);
+        }
+        if (layout.roomy) {
+            const std::string name = std::string(eclipse_title(*e)) + "  " + clock_text(e->from) + " – " + clock_text(e->to);
+            const float half = text_width(fonts.small, name) / 2;
+            text(list, fonts.small, ImVec2(std::clamp((from + to) / 2, corner.x + half, corner.x + width - half), top + 9), eclipse_color(*e), name, 0.5f);
         }
     }
     ImGui::SetCursorScreenPos(ImVec2(corner.x, corner.y - 14));
@@ -1034,16 +1195,116 @@ void show_place_corner(MapView& map) {
     ImGui::End();
 }
 
+void draw_info(ImDrawList* list, ImVec2 center, ImU32 color, bool on) {
+    if (on) list->AddCircleFilled(center, 8, color, 32);
+    else list->AddCircle(center, 7.5f, color, 32, 1.4f);
+    const ImU32 letter = on ? kInk : color;
+    list->AddCircleFilled(ImVec2(center.x, center.y - 3.4f), 1.2f, letter, 12);
+    list->AddRectFilled(ImVec2(center.x - 0.9f, center.y - 1), ImVec2(center.x + 0.9f, center.y + 4.4f), letter);
+}
+
+// Mercek: tutulmanın seçili yerden görünüşü ve beş aşaması. Tutulma sürerken seçili anı, öbür zaman en büyük anı gösterir.
+void show_eclipse_view(ImDrawList* list, const Eclipse& e, ImVec2 low, ImVec2 size) {
+    const float unit = std::min(size.y / kViewHeight, size.x / kViewWidth), radius = 47 * unit, height = kViewHeight * unit;
+    ImFont *const head = layout.roomy ? fonts.medium : fonts.body, *const line = layout.roomy ? fonts.note : unit > 1.2f ? fonts.body : fonts.small;
+    ImFont* const small = layout.roomy ? fonts.note : fonts.small;
+    const ImU32 color = eclipse_color(e);
+    const EclipseView* const current = view_from_here(e);
+    const EclipseView view = current ? *current : day.eclipse_steps[2].view;
+
+    const ImVec2 center(low.x + 6 * unit + radius, low.y + height / 2);
+    list->AddCircleFilled(center, radius, IM_COL32(17, 23, 35, 255), 96);
+    if (e.solar) {
+        const float disc = 0.42f * radius;
+        draw_glow(list, center, disc, kSunColor, 0.6f, 0.98f * radius / disc);
+        draw_eclipsed_sun(list, center, disc, view, center, radius);
+    } else {
+        const float disc = 0.33f * radius, size_of_shadow = float(view.ratio) * disc;
+        const ImVec2 shadow = cover_center(center, disc, view);
+        if (path_overlap(list, center, radius, shadow, size_of_shadow)) list->PathFillConvex(IM_COL32(58, 30, 30, 170));
+        draw_eclipsed_moon(list, center, disc, view);
+    }
+    list->AddCircle(center, radius, kText, 96, 1.4f);
+
+    const float left = center.x + radius + 12 * unit, right = low.x + size.x;
+    float y = low.y + 5 * unit;
+    text(list, head, ImVec2(left, y), kText, "Buradan görünüş");
+    bool hovered;
+    if (tap_area("mercegi kapat", ImVec2(right - 40, low.y), ImVec2(40, 36), hovered)) eclipse_open = false, forget_touch();
+    const ImVec2 cross(right - 16, y + head->FontSize / 2 + 1);
+    for (int side : {-1, 1}) list->AddLine(ImVec2(cross.x - 5, cross.y - 5 * side), ImVec2(cross.x + 5, cross.y + 5 * side), hovered ? kAccent : kDim, 1.6f);
+    y += head->FontSize + 2 * unit;
+    const std::string best = e.full() ? e.annular ? "halkalı tutulma" : "tam tutulma" : "en çok " + covered_text(e.covered);
+    text(list, line, ImVec2(left, y), color, clock_text(current ? now.time : e.peak) + "  ·  " + (current ? eclipse_status(e) : best));
+
+    const float disc = 10.5f * unit, middle = low.y + 0.56f * height;
+    const float first = left + 20 * unit, last = std::min(right - 24 * unit, first + 4 * 60 * unit);
+    for (int i = 0; i < 5; ++i) {
+        const EclipseStep& step = day.eclipse_steps[i];
+        const ImVec2 at(first + (last - first) * float(i) / 4, middle);
+        draw_eclipse_icon(list, at, disc, e.solar, step.view);
+        const bool full = e.full() && step.time >= e.full_from && step.time <= e.full_to;
+        const std::string name = i == 0 ? e.rises ? "doğar" : "başlar" : i == 4 ? e.sets ? "batar" : "biter" : full ? e.annular ? "halka" : "tam" : covered_text(step.view.covered);
+        text(list, line, ImVec2(at.x, at.y + disc + 3 * unit), kText, clock_text(step.time), 0.5f);
+        text(list, small, ImVec2(at.x, at.y + disc + 3 * unit + line->FontSize), kDim, name, 0.5f);
+    }
+}
+
+// Tutulma günü, tutulan cismin kartı. Buradan görünüyorsa basılınca merceği açar.
+void show_eclipse_card(ImDrawList* list, const Eclipse& e, ImVec2 low, ImVec2 high, float pad, float above, float first, float step) {
+    ImFont *const head = layout.roomy ? fonts.medium : fonts.body, *const line = layout.roomy ? fonts.note : fonts.small;
+    const float left = low.x + pad, right = high.x - pad, y = low.y + above, room = right - left;
+    bool hovered = false;
+    if (e.visible && tap_area("tutulma", low, ImVec2(high.x - low.x, high.y - low.y), hovered)) eclipse_open = !eclipse_open, forget_touch();
+    if (hovered) list->AddRectFilled(low, high, kHover, 8);
+    const ImVec2 icon(left + 9, y + head->FontSize / 2 + 0.5f);
+    const EclipseView* const here = view_from_here(e);
+    if (now.eclipse) draw_eclipse_icon(list, icon, 8.5f, e.solar, here ? *here : now.eclipse->center);
+    else draw_body(list, icon, e.solar ? 6.5f : 8.5f, e.solar);
+    std::string value = here ? eclipse_status(e) : "", title = eclipse_title(e);
+    const float info = e.visible ? 24 : 0, indent = layout.roomy ? 28 : 24;
+    auto fits = [&] { return indent + text_width(head, title) + info + 6 + text_width(head, value) <= room; };
+    if (!fits() && here) value = here->covered >= 1 ? "tam" : covered_text(here->covered);
+    if (!fits()) title = "Tutulma";
+    text(list, head, ImVec2(left + indent, y), eclipse_color(e), title);
+    if (e.visible) draw_info(list, ImVec2(left + indent + text_width(head, title) + 15, y + head->FontSize / 2 + 1), eclipse_color(e), eclipse_open);
+    text(list, head, ImVec2(right, y), kText, value, 1);
+    const std::string full = clock_text(e.full_from) + " – " + clock_text(e.full_to);
+    std::string name = e.annular ? "Halkalı tutulma" : "Tam tutulma";
+    if (text_width(line, name) + text_width(line, full) + 8 > room) name = e.annular ? "Halkalı" : "Tam";
+    using Rows = std::array<std::pair<std::string, std::string>, 3>;
+    const Rows rows = !e.visible ? Rows{{{"Buradan görünmez", ""}, {"Başlangıç", clock_text(e.start)}, {"Bitiş", clock_text(e.end)}}}
+                                 : Rows{{{e.rises ? "Doğuşta" : "Başlangıç", clock_text(e.from)},
+                                         e.full() ? std::pair{name, full} : std::pair{"En çok " + covered_text(e.covered), clock_text(e.peak)},
+                                         {e.sets ? "Batışta" : "Bitiş", clock_text(e.to)}}};
+    for (int row = 0; row < 3; ++row) {
+        text(list, line, ImVec2(left, y + first + float(row) * step), kDim, rows[row].first);
+        text(list, line, ImVec2(right, y + first + float(row) * step), kText, rows[row].second, 1);
+    }
+}
+
 // Dikey ekranda ve büyük pencerede haritadaki cisimlerin ayrıntısı
 void show_cards(ImDrawList* list, ImVec2 corner, float width) {
     const float card = width / 2;
     ImFont *const head = layout.roomy ? fonts.medium : fonts.body, *const line = layout.roomy ? fonts.note : fonts.small;
     const float pad = layout.roomy ? 28 : 12, step = layout.roomy ? 36 : 21, first = layout.roomy ? 50 : 29, above = layout.roomy ? 24 : 9;
     const Details* details = stage.details();
+    const Eclipse* const eclipse = todays_eclipse();
+    const bool open = eclipse && eclipse->visible && eclipse_open;
     hairline(list, ImVec2(corner.x, corner.y), ImVec2(corner.x + width, corner.y));
+    // Mercek yandaki kartın yerine açılır, dar ekranda ikisinin.
+    const float tall = std::min(layout.display.y - corner.y - 10, layout.roomy ? 226.0f : layout.cards + 6);
+    const bool narrow = card - 2 * pad < kViewWidth * std::max(1.0f, (tall - 4) / kViewHeight);
+    if (open && narrow) return show_eclipse_view(list, *eclipse, ImVec2(corner.x, corner.y + 4), ImVec2(width, tall - 4));
+    if (open) show_eclipse_view(list, *eclipse, ImVec2(corner.x + (eclipse->solar ? card + pad : pad), corner.y + 4), ImVec2(card - 2 * pad, tall - 4));
     hairline(list, ImVec2(corner.x + card, corner.y + 14), ImVec2(corner.x + card, corner.y + layout.cards - 6));
     for (int i = 0; i < 2; ++i) {
         const ImVec2 low(corner.x + i * card + 2, corner.y + 4), high(low.x + card - 4, corner.y + layout.cards);
+        if (eclipse && eclipse->solar == !i) {
+            show_eclipse_card(list, *eclipse, low, high, pad, above, first, step);
+            continue;
+        }
+        if (open) continue;
         ImGui::SetCursorScreenPos(low);
         ImGui::InvisibleButton(i ? "ay" : "gunes", ImVec2(high.x - low.x, high.y - low.y));
         const bool hovered = ImGui::IsItemHovered();
@@ -1249,6 +1510,33 @@ void show_periods_button() {
     ImGui::End();
 }
 
+// Kartları olmayan ekranda tutulmanın düğmesi ve üstünde açılan mercek
+void show_eclipse_button() {
+    const auto button = eclipse_button();
+    if (!button) return;
+    const Eclipse& e = *todays_eclipse();
+    const ImVec2 low(button->box.left, button->box.top), size(button->box.right - low.x, kButton);
+    begin_panel("tutulma", low, size);
+    ImDrawList* list = ImGui::GetWindowDrawList();
+    bool hovered;
+    if (tap_area("tutulma", low, size, hovered)) eclipse_open = !eclipse_open, forget_touch();
+    draw_button(list, low, ImVec2(low.x + size.x, low.y + size.y), eclipse_open);
+    const ImVec2 icon(low.x + 17, low.y + size.y / 2);
+    if (button->icon) draw_eclipse_icon(list, icon, 7, e.solar, day.eclipse_steps[2].view);
+    text(list, fonts.small, ImVec2(low.x + (button->icon ? 31.0f : 12.0f), low.y + (size.y - fonts.small->FontSize) / 2), hovered || eclipse_open ? kAccent : kText, button->text);
+    draw_info(list, ImVec2(low.x + size.x - 15, low.y + size.y / 2), eclipse_color(e), eclipse_open);
+    ImGui::End();
+    if (!eclipse_open) return;
+    const LabelBox lens = lens_box(button->box);
+    const ImVec2 corner(lens.left, lens.top), box(lens.right - lens.left, lens.bottom - lens.top);
+    begin_panel("mercek", corner, box);
+    list = ImGui::GetWindowDrawList();
+    list->AddRectFilled(corner, ImVec2(corner.x + box.x, corner.y + box.y), kSurface, 10);
+    list->AddRect(corner, ImVec2(corner.x + box.x, corner.y + box.y), kLine, 10);
+    show_eclipse_view(list, e, ImVec2(corner.x + kLensEdge, corner.y + kLensEdge), ImVec2(box.x - 2 * kLensEdge, box.y - 2 * kLensEdge));
+    ImGui::End();
+}
+
 // Tekerleği olmayan ekranda yakınlaştırma
 void show_zoom(MapView& map) {
     const float size = 46, x = layout.map_high.x - size - kMargin, y = layout.panel - 2 * size - 14;
@@ -1354,6 +1642,7 @@ void render(const Places& places, const World& world, MapView& map, Worker& work
         choose_spot(describe(places, world, click->latitude, click->longitude, click->place));
     }
     stage.update(worker, double(std::time(nullptr)), map.pixels_per_degree());
+    if (const Eclipse* e = todays_eclipse(); !e || !e->visible) eclipse_open = false;
     map.draw_land(list);
     if (mode == Mode::Sky) {
         draw_sky(list, map);
@@ -1373,7 +1662,7 @@ void render(const Places& places, const World& world, MapView& map, Worker& work
     ImGui::End();
     const Mode shown = mode;  // düğme kipi değiştirirse yerleşim bir sonraki karede değişir
     if (shown == Mode::Sky || layout.broad()) show_header();
-    if (shown == Mode::Sky) show_periods_button();
+    if (shown == Mode::Sky) show_periods_button(), show_eclipse_button();
     if (shown == Mode::Sky && !layout.wide()) show_settings_corner();
     if (layout.broad()) show_column(map);
     else if (!layout.typing) show_strip(map);
@@ -1455,7 +1744,7 @@ App::App(Host host) : host_(std::move(host)) {
 }
 
 App::~App() {  // Android aynı süreçte yeniden başlatabilir
-    mode = Mode::Sky, live = true, show_periods = false, calendar_open = settings_open = close_popup = false;
+    mode = Mode::Sky, live = true, show_periods = false, calendar_open = settings_open = close_popup = eclipse_open = false;
     clear_search(), search_opened = false, first_run = false;
     stage.forget();
 }
@@ -1513,6 +1802,7 @@ void App::stop_typing() { ImGui::ClearActiveID(); }
 
 bool App::back() {
     if (calendar_open || settings_open) return close_popup = true;
+    if (ready_ && mode == Mode::Sky && eclipse_open) return eclipse_open = false, true;
     if (!ready_ || mode != Mode::Select) return false;
     toggle_mode(data_->map);
     return true;
