@@ -150,6 +150,8 @@ Ana ekrana eklenebilen yedi widget vardır: ikisi sıradaki vakti, biri aynısı
 
 Wear OS 3 ve üstünü kullanan saatlerde çalışır: Samsung Galaxy Watch 4 ve sonrası, Pixel Watch ve Google'ın saat sistemini kullanan öbür markalar. Telefona ve internete ihtiyaç duymaz, izin istemez. Yer ve hesap ayarları saatteki uygulamada seçilir.
 
+![Akıllı saatte dört kutucuk, kadrandaki küçük alanlar ve uygulama](example-saat.png)
+
 - **Kutucuklar** (saat ekranını yana kaydırınca açılan sayfalar): *Geri sayım* sıradaki vakte kalan süreyi, *Günün halkası* 24 saati vakitlerin renkleriyle, *Vakit listesi* altı vakti, *Ufuktaki güneş* güneşin gün içindeki yüksekliğini gösterir. Kerahat kırmızıdır.
 - **Kadrandaki küçük alanlar:** kullanılan kadranda *Sıradaki vakit* veya *Kalan süre* seçilir. Kadranın verdiği yere göre halka, kısa veya uzun yazı olurlar.
 
