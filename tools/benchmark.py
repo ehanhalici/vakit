@@ -60,10 +60,11 @@ def adb(*arguments, check=True):
 
 
 def install(package):
-    """Kurar. `adb install` arada bir hiç dönmeyebiliyor; yeniden denemek düzeltir."""
+    """Kurar. `adb install` arada bir hiç dönmeyebiliyor; yeniden denemek düzeltir. Google'ın kurulum denetimi
+    yanıt vermezse Android bir dakikadan uzun bekleyip kurulumu sürdürür."""
     for _ in range(3):
         try:
-            result = subprocess.run(["adb", "install", "-r", str(package)], capture_output=True, text=True, timeout=60)
+            result = subprocess.run(["adb", "install", "-r", str(package)], capture_output=True, text=True, timeout=180)
         except subprocess.TimeoutExpired:
             print("kurulum yanıt vermedi, yeniden deneniyor", flush=True)
             continue

@@ -1,8 +1,9 @@
-// Ana ekran widget'ının göstereceği her şey. Android'e bağlı değildir; android/widget.cpp Java'ya aktarır.
+// Ana ekran widget'ının ve akıllı saatin göstereceği her şey. Android'e bağlı değildir; android/widget.cpp Java'ya aktarır.
 #pragma once
 
 #include <array>
 #include <string>
+#include <vector>
 
 #include "prayer.hpp"
 #include "settings.hpp"
@@ -26,5 +27,12 @@ struct WidgetState {
 };
 
 WidgetState widget_state(const SavedPlace& place, const TimeZone& zone, double time);
+
+// `from` anındaki ve `to`dan önceki her yenilemedeki durum. Akıllı saat ilerisini bir kez alır, uygulamayı uyandırmaz.
+struct TimedState {
+    double from;  // `state.refresh`e kadar geçerlidir
+    WidgetState state;
+};
+std::vector<TimedState> widget_states(const SavedPlace& place, const TimeZone& zone, double from, double to);
 
 }  // namespace vakit

@@ -1,4 +1,11 @@
 # Android girişi; kökteki CMakeLists.txt çağırır.
+if(VAKIT_WATCH)  # akıllı saat: yalnız hesap ve yer araması
+  add_library(vakit SHARED widget.cpp wear/places.cpp)
+  target_compile_options(vakit PRIVATE -Wall)
+  target_link_libraries(vakit PRIVATE vakit_core android log)
+  return()
+endif()
+
 find_package(game-activity REQUIRED CONFIG)
 
 add_library(vakit SHARED main.cpp widget.cpp)

@@ -25,8 +25,8 @@ android {
         applicationId = "io.github.ehanhalici.vakit"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.4.0"
+        versionCode = providers.gradleProperty("vakit.code").get().toInt()
+        versionName = providers.gradleProperty("vakit.version").get()
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         externalNativeBuild {
             cmake {
@@ -47,8 +47,8 @@ android {
     androidResources { noCompress += "bin" }  // belleğe eşlenebilsinler
     sourceSets["main"].apply {
         manifest.srcFile("AndroidManifest.xml")
-        java.setSrcDirs(listOf("java"))
-        res.setSrcDirs(listOf("res"))
+        java.setSrcDirs(listOf("java", "shared/java"))
+        res.setSrcDirs(listOf("res", "shared/res"))
         assets.setSrcDirs(listOf("../data"))
     }
     compileOptions {

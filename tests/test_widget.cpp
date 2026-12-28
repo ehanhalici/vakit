@@ -63,6 +63,17 @@ void test_midnight(const std::string& zones) {
     check(s.current == 3 && s.next == 4 && s.in_kerahat && s.kerahat.find("– 00:38") != std::string::npos, "Nome 00:10: vakit %d, sıradaki %d, kerahat %s", s.current, s.next, s.kerahat.c_str());
 }
 
+bool same(const WidgetState& a, const WidgetState& b) {
+    const auto equal = [](double x, double y) { return x == y || (std::isnan(x) && std::isnan(y)); };
+    for (std::size_t i = 0; i < a.times.size(); ++i) if (!equal(a.times[i], b.times[i])) return false;
+    for (std::size_t i = 0; i < a.kerahats.size(); ++i) {
+        if (!equal(a.kerahats[i].from, b.kerahats[i].from) || !equal(a.kerahats[i].to, b.kerahats[i].to)) return false;
+    }
+    return a.hijri == b.hijri && a.weekday == b.weekday && a.kerahat == b.kerahat && a.in_kerahat == b.in_kerahat && a.clocks == b.clocks &&
+           a.current == b.current && a.next == b.next && a.next_clock == b.next_clock && equal(a.next_time, b.next_time) &&
+           a.day_start == b.day_start && a.day_end == b.day_end && a.refresh == b.refresh;
+}
+
 // Bütün yıl, her enlemde: yenileme hep ileridedir, günde birkaç kez olur ve arada hiçbir şey değişmez.
 void test_refresh(const std::string& zones) {
     const struct { double latitude, longitude; const char *country, *zone; Method method = kUsualMethod; } places[] = {
@@ -77,8 +88,11 @@ void test_refresh(const std::string& zones) {
         const TimeZone zone(zones, p.zone);
         const double start = unix_time({2026, int(i % 12) + 1, 9}), end = start + 2 * 86400;
         int count = 0;
+        const auto ahead = widget_states(place, zone, start, end);  // saatin bir kerede aldığı
         for (double time = start; time < end;) {
             const WidgetState s = widget_state(place, zone, time);
+            const bool given = std::size_t(count) < ahead.size() && ahead[std::size_t(count)].from == time;
+            check(given && same(ahead[std::size_t(count)].state, s), "%g ay %zu: toplu hesap farklı", p.latitude, i % 12 + 1);
             check(s.refresh > time, "%g ay %zu: yenileme ilerlemiyor", p.latitude, i % 12 + 1);
             if (!(s.refresh > time) || ++count > 40) break;
             check(!(s.next_time <= time), "%g ay %zu: sıradaki vakit geçmişte", p.latitude, i % 12 + 1);
@@ -91,6 +105,7 @@ void test_refresh(const std::string& zones) {
             }
             time = s.refresh;
         }
+        check(ahead.size() == std::size_t(count), "%g ay %zu: toplu hesapta %zu durum, %d olmalı", p.latitude, i % 12 + 1, ahead.size(), count);
         if (i < 12) istanbul[i] = count;
         check(count >= 2 && count <= 28, "%g ay %zu: iki günde %d yenileme", p.latitude, i % 12 + 1, count);
     });

@@ -2,7 +2,7 @@
 
 Dünyanın herhangi bir yeri için Güneş'in ve Ay'ın konumunu, Diyanet'e göre namaz vakitlerini ve hicri tarihi gösterir. İnternet gerektirmez.
 
-**[Son sürümü indir](https://github.com/ehanhalici/vakit/releases/latest)**: Linux (x86_64) ve Android 8.0 üstü için hazır paketler.
+**[Son sürümü indir](https://github.com/ehanhalici/vakit/releases/latest)**: Linux (x86_64), Android 8.0 üstü ve akıllı saat (Wear OS 3 üstü) için hazır paketler.
 
 ![Vakit](example.png)
 
@@ -124,6 +124,7 @@ Aynısını, gereken ortamı kendisi açarak `compile.sh` de yapar. Kip yazılma
 | `./compile.sh debug` | `build/debug/main` |
 | `./compile.sh release --android` | yayınlanan APK |
 | `./compile.sh debug --android` | deneme APK'sı |
+| `./compile.sh release --watch` | akıllı saatin APK'sı |
 
 Depoya katkı verenler, her push'tan önce güncel saat dilimi listesini alan hook'u bir kez açar:
 
@@ -143,7 +144,24 @@ Bu, geliştirirken kullanılan deneme paketidir; USB hata ayıklaması açık bi
 
 Ana ekrana eklenebilen yedi widget vardır: ikisi sıradaki vakti, biri aynısını ince şeritte, dördü altı vakti gösterir. Yer ve ayarlar uygulamada seçilenlerdir. Widget'lar arka planda çalışmaz: görünüşleri günde on kadar kez, vakit veya kerahat değişince yenilenir, geri sayımı Android'in kendi sayacı işletir. Uyuyan telefonu uyandırmazlar.
 
-`make android-release` Google Play'e yüklenecek paketi (AAB) üretir. İmzası için `android/keystore.properties` dosyasına `storeFile`, `storePassword`, `keyAlias` ve `keyPassword` yazılır; bu dosya depoya girmez. Dosya yoksa paketler bilgisayardaki deneme anahtarıyla imzalanır, Play bunu kabul etmez.
+`make android-release` Google Play'e yüklenecek paketleri (AAB) üretir: telefon ve akıllı saat. İmzaları için `android/keystore.properties` dosyasına `storeFile`, `storePassword`, `keyAlias` ve `keyPassword` yazılır; bu dosya depoya girmez. Dosya yoksa paketler bilgisayardaki deneme anahtarıyla imzalanır, Play bunu kabul etmez.
+
+## Akıllı saat
+
+Wear OS 3 ve üstünü kullanan saatlerde çalışır: Samsung Galaxy Watch 4 ve sonrası, Pixel Watch ve Google'ın saat sistemini kullanan öbür markalar. Telefona ve internete ihtiyaç duymaz, izin istemez. Yer ve hesap ayarları saatteki uygulamada seçilir.
+
+- **Kutucuklar** (saat ekranını yana kaydırınca açılan sayfalar): *Geri sayım* sıradaki vakte kalan süreyi, *Günün halkası* 24 saati vakitlerin renkleriyle, *Vakit listesi* altı vakti, *Ufuktaki güneş* güneşin gün içindeki yüksekliğini gösterir. Kerahat kırmızıdır.
+- **Kadrandaki küçük alanlar:** kullanılan kadranda *Sıradaki vakit* veya *Kalan süre* seçilir. Kadranın verdiği yere göre halka, kısa veya uzun yazı olurlar.
+
+Uygulama arka planda çalışmaz: önümüzdeki 30 saatin görünüşlerini saate bir kez verir, kalan süreyi ve halkaları saat kendisi işletir.
+
+```bash
+make watch           # deneme paketi
+make watch-install   # USB veya Wi-Fi ile bağlı saate kurar; birden çok aygıt varsa DEVICE=seri numarası
+make watch-emulator  # öykünücüde akıllı saat açar, ilk seferde 2 GB kadar indirir (SIZE=small, API=33)
+```
+
+Yayınlanan, küçültülmüş paketi `make watch-apk` üretir. İmzası telefondakiyle aynıdır.
 
 ### Başarım ölçümü
 

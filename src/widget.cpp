@@ -7,9 +7,10 @@
 
 namespace vakit {
 
-WidgetState widget_state(const SavedPlace& place, const TimeZone& zone, double time) {
+namespace {
+
+WidgetState state_at(PrayerCalendar& calendar, const TimeZone& zone, double time) {
     constexpr double kDay = 86400;
-    PrayerCalendar calendar(place.location, place.country, place.method);
     const Date date = utc_date(time + zone.offset(time));
     const double midnight = unix_time(date), offset = zone.offset(zone.from_local(midnight + kDay / 2));
 
@@ -70,6 +71,24 @@ WidgetState widget_state(const SavedPlace& place, const TimeZone& zone, double t
         state.in_kerahat = time >= k.from;
     }
     return state;
+}
+
+}  // namespace
+
+WidgetState widget_state(const SavedPlace& place, const TimeZone& zone, double time) {
+    PrayerCalendar calendar(place.location, place.country, place.method);
+    return state_at(calendar, zone, time);
+}
+
+std::vector<TimedState> widget_states(const SavedPlace& place, const TimeZone& zone, double from, double to) {
+    PrayerCalendar calendar(place.location, place.country, place.method);
+    std::vector<TimedState> states;
+    double time = from;
+    while (time < to) {
+        states.push_back({time, state_at(calendar, zone, time)});
+        time = states.back().state.refresh;
+    }
+    return states;
 }
 
 }  // namespace vakit

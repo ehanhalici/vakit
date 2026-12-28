@@ -97,50 +97,6 @@ public abstract class Widget extends AppWidgetProvider {
         }
     }
 
-    private static native String[] calculate(AssetManager assets, String folder, double time, double[] numbers);
-
-    /** android/widget.cpp'nin doldurduğu değerler; anlamları src/widget.hpp'dedir. */
-    private static final class State {
-        final double[] numbers = new double[20];
-        final double now = System.currentTimeMillis() / 1000.0;
-        String place, hijri, weekday, kerahat, nextClock;
-        final String[] clocks = new String[6];
-        final double[] times = new double[7];
-        double dayStart, dayEnd, nextTime, refresh;
-        int current, next;
-        boolean inKerahat;
-
-        static State read(Context context) {
-            System.loadLibrary("vakit");
-            State s = new State();
-            String[] texts = calculate(context.getAssets(), context.getFilesDir().getPath(), s.now, s.numbers);
-            if (texts == null) return null;
-            s.place = texts[0];
-            s.hijri = texts[1];
-            s.weekday = texts[2];
-            s.kerahat = texts[3];
-            s.nextClock = texts[4];
-            System.arraycopy(texts, 5, s.clocks, 0, 6);
-            s.dayStart = s.numbers[0];
-            s.dayEnd = s.numbers[1];
-            System.arraycopy(s.numbers, 2, s.times, 0, 7);
-            s.current = (int) s.numbers[15];
-            s.next = (int) s.numbers[16];
-            s.nextTime = s.numbers[17];
-            s.refresh = s.numbers[18];
-            s.inKerahat = s.numbers[19] != 0;
-            return s;
-        }
-
-        double kerahatStart(int i) {
-            return numbers[9 + 2 * i];
-        }
-
-        double kerahatEnd(int i) {
-            return numbers[10 + 2 * i];
-        }
-    }
-
     // --- Görünüm ---
 
     /** Bütün düzenler aynı kimlikleri kullanır; düzende bulunmayanı RemoteViews atlar. */
@@ -193,7 +149,7 @@ public abstract class Widget extends AppWidgetProvider {
         views.setTextViewText(R.id.time, state.clocks[i]);
         if (colored) {
             SpannableString text = new SpannableString("● " + name);
-            text.setSpan(new ForegroundColorSpan(context.getColor(COLORS[i])), 0, 1, 0);
+            text.setSpan(new ForegroundColorSpan(context.getColor(State.COLORS[i])), 0, 1, 0);
             views.setTextViewText(R.id.name, text);
             views.setViewVisibility(R.id.bar, View.GONE);
         } else {
@@ -202,9 +158,6 @@ public abstract class Widget extends AppWidgetProvider {
         }
         return views;
     }
-
-    // İmsaktan yatsıya, haritadaki renkler (ui/map.cpp)
-    private static final int[] COLORS = {R.color.sabah, R.color.kusluk, R.color.ogle, R.color.ikindi, R.color.aksam, R.color.yatsi};
 
     /** Vaktin çubuğu; kerahat olan kısmı kırmızı. Tek piksel yüksekliktedir, görünüm uzatır. */
     private static Bitmap bar(Context context, State state, int i, boolean bright) {
@@ -235,23 +188,11 @@ public abstract class Widget extends AppWidgetProvider {
         rounded.addRoundRect(0, 0, width, height, height / 2f, height / 2f, Path.Direction.CW);
         canvas.clipPath(rounded);
         canvas.drawColor(context.getColor(R.color.night));
-        double[] t = state.times;
-        if (Double.isNaN(t[0])) return bitmap;
-        // Yüksek enlemde akşam ve yatsı gece yarısını aşar, günün başı dünün vaktidir; yarının imsakı da bu gece girebilir.
-        double yesterdayAksam = t[4] - 86400, yesterdayYatsi = t[5] - 86400;
-        double[][] parts = {
-            {state.dayStart, yesterdayYatsi}, {state.dayStart, yesterdayAksam}, {state.kerahatStart(2) - 86400, yesterdayAksam},
-            {t[0], t[1]}, {t[1], t[2]}, {t[2], t[3]}, {t[3], t[4]}, {t[4], t[5]}, {t[6], state.dayEnd},
-            {state.kerahatStart(0), state.kerahatEnd(0)}, {state.kerahatStart(1), state.kerahatEnd(1)}, {state.kerahatStart(2), state.kerahatEnd(2)}};
-        int[] colors = {R.color.aksam, R.color.ikindi, R.color.kerahat_ikindi,
-            R.color.sabah, R.color.kusluk, R.color.ogle, R.color.ikindi, R.color.aksam, R.color.sabah,
-            R.color.kerahat_sabah, R.color.kerahat_sabah, R.color.kerahat_ikindi};
         Paint paint = new Paint();
-        for (int i = 0; i < parts.length; i++) {
-            if (!(parts[i][1] > parts[i][0])) continue;
-            paint.setColor(context.getColor(colors[i]));
-            double day = state.dayEnd - state.dayStart;
-            canvas.drawRect((float) ((parts[i][0] - state.dayStart) / day * width), 0, (float) ((parts[i][1] - state.dayStart) / day * width), height, paint);
+        double day = state.dayEnd - state.dayStart;
+        for (State.Part part : state.dayParts()) {
+            paint.setColor(context.getColor(part.color));
+            canvas.drawRect((float) ((part.from - state.dayStart) / day * width), 0, (float) ((part.to - state.dayStart) / day * width), height, paint);
         }
         return bitmap;
     }

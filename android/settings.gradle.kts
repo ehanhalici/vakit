@@ -12,4 +12,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "vakit"
-include(":benchmark")
+include(":benchmark", ":wear")

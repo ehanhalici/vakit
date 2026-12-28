@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tile_countdown">Geri sayım</string>
+    <string name="tile_countdown_info">Sıradaki vakte kalan süre</string>
+    <string name="tile_day">Günün halkası</string>
+    <string name="tile_day_info">24 saat, vakitlerin renkleriyle</string>
+    <string name="tile_agenda">Vakit listesi</string>
+    <string name="tile_agenda_info">Altı vaktin saatleri</string>
+    <string name="tile_horizon">Ufuktaki güneş</string>
+    <string name="tile_horizon_info">Güneşin gün içindeki yolu</string>
+    <string name="complication_next">Sıradaki vakit</string>
+    <string name="complication_left">Kalan süre</string>
+    <string name="choose_place">Yer seç</string>
+    <string name="search_hint">Şehir veya ilçe ara</string>
+    <string name="not_found">Bulunamadı</string>
+    <string name="help">Kutucuk eklemek için saat ekranını yana kaydırıp sondaki + düğmesine dokun.</string>
+    <string name="asr">İkindi vakti</string>
+    <string-array name="asr_choices">
+        <item>Erken (Şafii, Maliki, Hanbeli)</item>
+        <item>Sonraki (Hanefi)</item>
+    </string-array>
+    <string name="high_latitude">Yüksek enlemler</string>
+    <string-array name="high_latitude_choices">
+        <item>Diyanet</item>
+        <item>Gece yarısı</item>
+        <item>Gecenin yedide biri</item>
+        <item>Açı tabanlı</item>
+    </string-array>
+    <!-- Geri sayım halkasının geçmemiş kısmı ve listede sıradaki vakit -->
+    <color name="ring">#262018</color>
+    <color name="ring_kerahat">#4A1C1A</color>
+    <color name="marked">#2C2417</color>
+    <!-- Ufuk: güneş, çevresindeki ışık ve gece sönük duran yol -->
+    <color name="horizon">#59606D</color>
+    <color name="sun">#FBE3A0</color>
+    <color name="glow_near">#40F0D46A</color>
+    <color name="glow_far">#24F0D46A</color>
+    <color name="night_kusluk">#2B4A3F</color>
+    <color name="night_ogle">#64592C</color>
+    <color name="night_ikindi">#613E1A</color>
+    <color name="night_kerahat">#5D1A18</color>
+    <style name="Watch" parent="@android:style/Theme.DeviceDefault">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

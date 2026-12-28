@@ -6,8 +6,10 @@ ANDROID_RUN = $(if $(ANDROID_NDK_ROOT),sh -c,nix-shell android/shell.nix --run)
 GRADLE = gradle -p android --project-cache-dir ../build/android/.gradle
 APK = build/android/gradle/outputs/apk/debug/vakit-debug.apk
 RELEASE_APK = build/android/gradle/outputs/apk/release/vakit-release.apk
+WATCH_APK = build/android/wear/gradle/outputs/apk/debug/wear-debug.apk
+WATCH_RELEASE_APK = build/android/wear/gradle/outputs/apk/release/wear-release.apk
 
-.PHONY: all main run test moon-data data clean android android-apk android-install android-release benchmark benchmark-pc profile profile-pc analyze
+.PHONY: all main run test moon-data data clean android android-apk android-install android-release watch watch-apk watch-install watch-emulator benchmark benchmark-pc profile profile-pc analyze
 
 all: main
 
@@ -46,6 +48,22 @@ android-apk:
 	$(ANDROID_RUN) '$(GRADLE) :assembleRelease'
 	@echo "Hazır: $(RELEASE_APK)"
 
+# Akıllı saat (Wear OS): deneme paketi, yayınlanan paket, bağlı saate kurma
+watch:
+	$(ANDROID_RUN) '$(GRADLE) :wear:assembleDebug'
+	@echo "Hazır: $(WATCH_APK)"
+
+watch-apk:
+	$(ANDROID_RUN) '$(GRADLE) :wear:assembleRelease'
+	@echo "Hazır: $(WATCH_RELEASE_APK)"
+
+watch-install: watch
+	$(ANDROID_RUN) 'adb $(if $(DEVICE),-s $(DEVICE)) install -r $(WATCH_APK)'
+
+# Öykünücüde bir akıllı saat açar; ilk seferde indirir (android/wear/emulator.nix). SIZE=small küçük ekran, API=33 eski sürüm
+watch-emulator:
+	nix-shell android/wear/emulator.nix --argstr api $(or $(API),36) --run 'sh android/wear/emulator.sh $(or $(SIZE),large)'
+
 # Bağlı telefonda CPU, güç ve bellek ölçümü; seçenekler tools/benchmark.py'de (ARGS=--quick)
 benchmark: android $(PC)/Makefile
 	+cmake --build $(PC) --target test_widget
@@ -69,9 +87,9 @@ profile-pc:
 profile: android
 	$(ANDROID_RUN) '$(GRADLE) :benchmark:assembleDebug && python3 tools/benchmark.py --profile $(ARGS)'
 
-# Play paketi; imzası için android/keystore.properties gerekir
+# Play paketleri, telefon ve saat; imzaları için android/keystore.properties gerekir
 android-release:
-	$(ANDROID_RUN) '$(GRADLE) :bundleRelease'
+	$(ANDROID_RUN) '$(GRADLE) :bundleRelease :wear:bundleRelease'
 
 clean:
 	rm -rf build main
