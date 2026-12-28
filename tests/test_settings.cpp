@@ -45,7 +45,7 @@ void test_file() {
     check(save_settings(directory, {"Kadıköy", 40.978812, -0.0001}), "üstüne yazılamadı");
     auto read = load_settings(directory);
     check(read && read->place == "Kadıköy" && read->latitude == 40.978812 && read->longitude == -0.0001, "okunan farklı");
-    check(read && read->method == Method{Asr::Sani, HighLatitude::Diyanet}, "varsayılan Hanefi ikindisi ve Diyanet'in takdiri olmalı");
+    check(read && read->method == Method{Asr::Evvel, HighLatitude::Diyanet}, "varsayılan erken ikindi ve Diyanet'in takdiri olmalı");
     for (Asr asr : {Asr::Evvel, Asr::Sani}) {
         for (auto high : {HighLatitude::Diyanet, HighLatitude::Middle, HighLatitude::Seventh, HighLatitude::Angle}) {
             check(save_settings(directory, {"", 1, 2, {asr, high}}), "yöntem yazılamadı");

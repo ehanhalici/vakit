@@ -41,15 +41,15 @@ Diyanet'in açıkladığı açılar ve temkin süreleri kullanılır:
 | İmsak | ufkun 18° altında | yok |
 | Güneş | doğuş | 7 dk önce |
 | Öğle | en yüksek nokta | 5 dk sonra |
-| İkindi | gölge, öğle gölgesi + cismin iki boyu (Hanefi) veya bir boyu (Diyanet takvimi) | 4 dk sonra |
+| İkindi | gölge, öğle gölgesi + cismin bir boyu (Diyanet takvimi) veya iki boyu (Hanefi) | 4 dk sonra |
 | Akşam | batış | 7 dk sonra |
 | Yatsı | ufkun 17° altında | yok |
 
 Yatsı, kuzeyde 44,4° enleminin üstünde ve bazı ülkelerde 16° ile hesaplanır. Yazın gecenin tam kararmadığı yerlerde Diyanet'in takdir yöntemi uygulanır. Diyanet'in yayımlamadığı yuvarlama gibi ayrıntılar, vakit tablolarından çıkarılmıştır.
 
-Hesabın iki ayarı vardır; ikisi de saklanır. Bilgisayarda yer adının altındaki satır seçili ayarı gösterir ve basınca pencereyi açar; telefonda haritanın sağ köşesindeki simge açar. Seçilmezse ikindi Hanefi, yüksek enlemler Diyanet yöntemiyledir.
+Hesabın iki ayarı vardır; ikisi de saklanır. Bilgisayarda yer adının altındaki satır seçili ayarı gösterir ve basınca pencereyi açar; telefonda haritanın sağ köşesindeki simge açar. Seçilmezse ikisi de Diyanet takvimindeki gibidir.
 
-- **İkindi vakti:** *Erken* ikindi, gölge öğle gölgesinden bir boy uzayınca (Şafii, Maliki, Hanbeli; Diyanet takvimi), *sonraki* ikindi iki boy uzayınca (Hanefi) girer. Varsayılan Hanefi'dir; Diyanet takvimindeki saat için *erken* seçilir. İstanbul'da arası mevsime göre 36-74 dakikadır.
+- **İkindi vakti:** *Erken* ikindi, gölge öğle gölgesinden bir boy uzayınca (Şafii, Maliki, Hanbeli; Diyanet takvimi), *sonraki* ikindi iki boy uzayınca (Hanefi) girer. Varsayılan *erken* ikindidir. İstanbul'da arası mevsime göre 36-74 dakikadır.
 - **Yüksek enlemler:** 44,4° enleminin ötesinde imsak ve yatsının yöntemidir; daha güneydeki yerleri, dolayısıyla Türkiye'yi etkilemez.
 
 | Yöntem | Yatsı akşamdan, imsak güneşten en çok ne kadar uzak olabilir? |

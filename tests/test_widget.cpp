@@ -28,7 +28,7 @@ void test_day(const std::string& zones) {
         {6, 23, 0, 1, "17 Recep 1448", "Cumartesi", "07:52 – 08:34", false, 7, 52},
         {8, 0, 1, 2, "17 Recep 1448", "Cumartesi", "07:52 – 08:34", true, 8, 34},
         {10, 0, 1, 2, "17 Recep 1448", "Cumartesi", "12:38 – 12:48", false, 12, 38},
-        {14, 20, 2, 3, "17 Recep 1448", "Cumartesi", "16:51 – 17:34", false, 15, 51},
+        {14, 20, 2, 3, "17 Recep 1448", "Cumartesi", "16:51 – 17:34", false, 15, 13},
         {17, 0, 3, 4, "17 Recep 1448", "Cumartesi", "16:51 – 17:34", true, 17, 34},
         {17, 34, 4, 5, "18 Recep 1448", "Pazar", "", false, 18, 57},
         {22, 0, 5, 0, "18 Recep 1448", "Pazar", "", false, 24, 0},
@@ -44,8 +44,12 @@ void test_day(const std::string& zones) {
         check(s.kerahat == c.kerahat && s.in_kerahat == c.in_kerahat, "%s: kerahat %s", name, s.kerahat.c_str());
         check(std::fabs(s.refresh - at(date, c.refresh_hour, c.refresh_minute, 10800)) < 60, "%s: yenileme %.0f dk", name,
               (s.refresh - at(date, 0, 0, 10800)) / 60);
-        check(s.next_time > time && s.clocks[3] == "15:51", "%s: sıradaki vakit geçmişte veya ikindi %s", name, s.clocks[3].c_str());
+        check(s.next_time > time && s.clocks[3] == "15:13", "%s: sıradaki vakit geçmişte veya ikindi %s", name, s.clocks[3].c_str());
     }
+    SavedPlace hanafi = place;
+    hanafi.method.asr = Asr::Sani;
+    const WidgetState s = widget_state(hanafi, zone, at(date, 10, 0, 10800));
+    check(s.clocks[3] == "15:51", "Hanefi seçilince ikindi %s", s.clocks[3].c_str());
 }
 
 // Yüksek enlemde gecenin iki ucu başka günlere taşar.
