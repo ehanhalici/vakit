@@ -1,9 +1,12 @@
 package io.github.ehanhalici.vakit;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.View;
+import androidx.annotation.Keep;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -31,6 +34,35 @@ public final class MainActivity extends GameActivity {
             return insets;
         });
         showStatusBar(getResources().getConfiguration());
+    }
+
+    private static native void setAlarmObstacle(int obstacle);
+
+    /** Uygulama arkadayken izin değişmiş, bir alarm kaçmış olabilir. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Context context = getApplicationContext();
+        new Thread(() -> {
+            Alarm.check(context);
+            setAlarmObstacle(Alarm.obstacle(context));
+        }).start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        setAlarmObstacle(Alarm.obstacle(this));
+    }
+
+    /** Alarmlar veya onları değiştiren yer kaydedildi; android/main.cpp kendi iş parçacığından çağırır. */
+    @Keep
+    void alarmsChanged(boolean any) {
+        Alarm.update(getApplicationContext(), true);
+        SharedPreferences saved = getSharedPreferences("alarm", MODE_PRIVATE);
+        if (!any || Alarm.permitted(this) || saved.getBoolean("asked", false)) return;
+        saved.edit().putBoolean("asked", true).apply();
+        runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1));
     }
 
     /** Yer veya ayar değişmiş olabilir. */

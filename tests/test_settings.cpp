@@ -78,10 +78,32 @@ void test_file() {
     fs::remove_all(root);
 }
 
+void test_alarms() {
+    const fs::path directory = fs::temp_directory_path() / ("vakit-alarm-" + std::to_string(std::random_device{}()));
+    check(!load_alarms(directory).any() && !load_alarms({}).any(), "dosya yokken alarm var");
+    int points = 0;
+    Alarms alarms;
+    for (int prayer = 0; prayer < 6; ++prayer) {
+        for (const AlarmEdge edge : kAlarmEdges) {
+            if (alarm_exists(prayer, edge)) alarms.at(prayer, edge) = 5 * points++;
+        }
+    }
+    check(points == 13, "%d alarm noktası", points);
+    check(save_alarms(directory, alarms) && !(load_alarms(directory) != alarms), "okunan alarmlar farklı");
+    check(save_alarms(directory, {}) && !load_alarms(directory).any(), "kaldırılan alarm kaldı");
+    std::ofstream(directory / "alarm.conf") << "ogle-cikis = 20\ngunes-giris = 5\nogle-kerahat = 5\nimsak-giris = 61\n"
+                                               "aksam-giris = -3\nyatsi-giris = x\nyatsi-cikis = nan\nikindi-kerahat = 90\nikindi-giris\n";
+    Alarms expected;
+    expected.at(2, AlarmEdge::Exit) = 20, expected.at(3, AlarmEdge::Kerahat) = 90;
+    check(!(load_alarms(directory) != expected), "bozuk alarm dosyası");
+    fs::remove_all(directory);
+}
+
 }  // namespace
 
 int main() {
     test_directory();
     test_file();
+    test_alarms();
     return report("test_settings");
 }

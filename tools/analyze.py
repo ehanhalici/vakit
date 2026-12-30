@@ -22,7 +22,7 @@ CHECKS = ",".join(["-*", "clang-analyzer-*", "concurrency-*", "bugprone-*", "cer
                    # Biçimle ilgili olanlar, ya da burada yanlış alarm verenler
                    "-concurrency-mt-unsafe", "-bugprone-easily-swappable-parameters", "-bugprone-narrowing-conversions",
                    "-bugprone-implicit-widening-of-multiplication-result"])
-TESTS = ["settings", "timezone", "places", "sun", "moon", "eclipse", "hijri", "prayer", "diyanet", "widget", "camera", "worker", "scene", "bands", "labels", "text"]
+TESTS = ["settings", "timezone", "places", "sun", "moon", "eclipse", "hijri", "prayer", "diyanet", "widget", "alarm", "marks", "camera", "worker", "scene", "bands", "labels", "text"]
 FOUND = re.compile(r"runtime error:|ERROR: AddressSanitizer|ERROR: LeakSanitizer|WARNING: ThreadSanitizer")
 
 
@@ -54,7 +54,7 @@ def main():
             jobs[pool.submit(play, kind)] = f"{kind}: rastgele oyun"
             for name in TESTS:
                 jobs[pool.submit(test, kind, name)] = f"{kind}: test_{name}"
-        for path in sorted([*ROOT.glob("src/*.cpp"), *ROOT.glob("ui/*.cpp"), ROOT / "desktop/main.cpp"]):
+        for path in sorted([*ROOT.glob("src/*.cpp"), *ROOT.glob("ui/*.cpp"), *ROOT.glob("desktop/*.cpp")]):
             jobs[pool.submit(tidy, path)] = f"tidy: {path.relative_to(ROOT)}"
         failed = 0
         for job in concurrent.futures.as_completed(jobs):

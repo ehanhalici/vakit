@@ -3,35 +3,20 @@
 #include <string>
 #include <vector>
 
-#include <android/asset_manager_jni.h>
 #include <android/log.h>
 #include <jni.h>
 
 #include "../src/sun.hpp"
 #include "../src/widget.hpp"
+#include "asset.hpp"
 
 using namespace vakit;
-
-namespace {
-
-std::string read_asset(AAssetManager* assets, const char* name) {
-    std::string content;
-    if (AAsset* asset = AAssetManager_open(assets, name, AASSET_MODE_BUFFER)) {
-        if (const void* data = AAsset_getBuffer(asset)) content.assign(static_cast<const char*>(data), std::size_t(AAsset_getLength64(asset)));
-        AAsset_close(asset);
-    }
-    return content;
-}
-
-}  // namespace
 
 // Art arda durumların sayıları ve yazıları, State'in okuduğu sırada: {double[], String[]}. Yer henüz seçilmediyse null.
 extern "C" JNIEXPORT jobjectArray JNICALL Java_io_github_ehanhalici_vakit_State_calculate(
     JNIEnv* env, jclass, jobject assets, jstring folder, jdouble from, jdouble to) {
     try {
-        const char* path = env->GetStringUTFChars(folder, nullptr);
-        const auto place = load_place(path);
-        env->ReleaseStringUTFChars(folder, path);
+        const auto place = load_place(text_of(env, folder));
         if (!place) return nullptr;
         const ZoneList zones(read_asset(AAssetManager_fromJava(env, assets), "zones.tsv"));
         std::vector<jdouble> numbers;
@@ -65,9 +50,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_io_github_ehanhalici_vakit_State_
 // Güneşin [from, to] aralığında eşit aralıklı `count` andaki yüksekliği, derece.
 extern "C" JNIEXPORT jdoubleArray JNICALL Java_io_github_ehanhalici_vakit_State_altitudes(
     JNIEnv* env, jclass, jstring folder, jdouble from, jdouble to, jint count) {
-    const char* path = env->GetStringUTFChars(folder, nullptr);
-    const auto place = load_place(path);
-    env->ReleaseStringUTFChars(folder, path);
+    const auto place = load_place(text_of(env, folder));
     std::vector<jdouble> values(std::size_t(count), 0);
     for (jint i = 0; place && i < count; ++i) values[std::size_t(i)] = sun_position(from + (to - from) * i / (count - 1), place->location).altitude;
     const jdoubleArray result = env->NewDoubleArray(count);

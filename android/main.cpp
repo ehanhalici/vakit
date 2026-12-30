@@ -1,6 +1,7 @@
 // Android girişi: GameActivity ve OpenGL ES 3. Arayüz ui/ içindedir; burada pencere, dokunma,
 // ekran klavyesi ve dosyalar ona bağlanır. Java tarafı yalnız çizim alanının kenarlarını belirler.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cfloat>
 #include <cmath>
@@ -17,6 +18,7 @@
 #include <android/log.h>
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 
+#include "../src/settings.hpp"
 #include "../ui/app.hpp"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
@@ -101,6 +103,8 @@ private:
     EGLSurface surface_ = EGL_NO_SURFACE;
 };
 
+std::atomic<int> alarm_obstacle{0};  // Alarm.obstacle
+
 class Program {
 public:
     explicit Program(android_app* android) : android_(android) {
@@ -118,6 +122,18 @@ public:
         host.density = density_;
         host.map_width = 2160;  // telefonun ekranına yeter; boyaması ve belleği dörtte bir
         host.gl = eglGetProcAddress;
+        android->activity->vm->AttachCurrentThread(&java_, nullptr);
+        host.alarms_changed = [this, folder = host.settings] {
+            const jobject activity = android_->activity->javaGameActivity;
+            const jclass type = java_->GetObjectClass(activity);
+            java_->CallVoidMethod(activity, java_->GetMethodID(type, "alarmsChanged", "(Z)V"), jboolean(vakit::load_alarms(folder).any()));
+            if (java_->ExceptionCheck()) java_->ExceptionDescribe(), java_->ExceptionClear();
+            java_->DeleteLocalRef(type);
+        };
+        host.alarm_warning = []() -> const char* {
+            static const char* const texts[] = {nullptr, "bildirim izni kapalı", "alarm izni kapalı", "otomatik başlatma kapalı"};
+            return texts[alarm_obstacle];
+        };
         app_ = std::make_unique<App>(host);
 
         android->userData = this;
@@ -131,6 +147,7 @@ public:
         ImGui::DestroyContext();
         android_->userData = nullptr;
         android_->onAppCmd = nullptr;
+        android_->activity->vm->DetachCurrentThread();
     }
 
     void run() {
@@ -305,6 +322,7 @@ private:
     }
 
     android_app* android_;
+    JNIEnv* java_ = nullptr;
     Screen screen_;
     std::unique_ptr<App> app_;
     float density_ = 1;
@@ -320,6 +338,10 @@ private:
 };
 
 }  // namespace
+
+extern "C" JNIEXPORT void JNICALL Java_io_github_ehanhalici_vakit_MainActivity_setAlarmObstacle(JNIEnv*, jclass, jint obstacle) {
+    alarm_obstacle = obstacle >= 0 && obstacle <= 3 ? obstacle : 0;
+}
 
 void android_main(android_app* android) {
     try {

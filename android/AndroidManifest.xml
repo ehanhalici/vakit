@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- İzin istenmez: internet, konum ve depolama kullanılmaz. -->
+<!-- İzinler yalnız alarm içindir; internet, konum ve depolama kullanılmaz. Bildirim izni ilk alarm kurulurken sorulur. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 
     <!-- Geri tuşu C++'a tuş olayı olarak gelsin diye enableOnBackInvokedCallback kapalıdır. -->
@@ -23,6 +28,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Vakit alarmları -->
+        <receiver android:name=".Alarm" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Ana ekran widget'ları (Widget.java) -->
         <receiver android:name=".Widget$Clock" android:exported="false" android:label="@string/widget_clock">

@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -21,7 +22,9 @@
 #include <GLFW/glfw3.h>
 #include "../src/settings.hpp"
 #include "../ui/app.hpp"
+#include "../ui/lale.hpp"
 #include "../ui/text.hpp"
+#include "alarm.hpp"
 
 namespace {
 
@@ -150,6 +153,58 @@ void show_error(GLFWwindow* window, std::string message) {
     }
 }
 
+#ifdef __linux__
+extern "C" void* glfwGetX11Display();  // glfw3native.h, X11 başlıklarını da isterdi
+extern "C" unsigned long glfwGetX11Window(GLFWwindow* window);
+#endif
+
+// Pencere yöneticisi açılan pencereye klavyeyi vermesin (EWMH, _NET_WM_USER_TIME = 0); kullanıcı o sırada yazıyor olabilir.
+void decline_focus([[maybe_unused]] GLFWwindow* window) {
+#ifdef __linux__
+    if (glfwGetPlatform() != GLFW_PLATFORM_X11) return;
+    void* const x11 = dlopen("libX11.so.6", RTLD_LAZY);  // GLFW zaten yüklemiştir
+    if (!x11) return;
+    const auto atom = reinterpret_cast<unsigned long (*)(void*, const char*, int)>(dlsym(x11, "XInternAtom"));
+    const auto change = reinterpret_cast<int (*)(void*, unsigned long, unsigned long, unsigned long, int, int, const unsigned char*, int)>(dlsym(x11, "XChangeProperty"));
+    const unsigned long never = 0, cardinal = 6;
+    if (atom && change) change(glfwGetX11Display(), glfwGetX11Window(window), atom(glfwGetX11Display(), "_NET_WM_USER_TIME", 0), cardinal, 32, 0, reinterpret_cast<const unsigned char*>(&never), 1);
+#endif
+}
+
+// Bekçinin haberi, sistemde bildirim gösteren program yoksa: ekranın sağ üstünde, basılınca kapanan küçük pencere.
+void show_notice(GLFWwindow* window, const char* title, const char* detail) {
+    const std::string path = system_font();
+    ImGuiIO& io = ImGui::GetIO();
+    static const ImWchar letters[] = {0x20, 0x24F, 0x2010, 0x203A, 0};
+    ImFontConfig config;
+    config.RasterizerDensity = screen_scale(window);
+    ImFont* const large = io.Fonts->AddFontFromFileTTF(path.c_str(), 21, &config, letters);
+    ImFont* const small = io.Fonts->AddFontFromFileTTF(path.c_str(), 16, &config, letters);
+    io.Fonts->Build();  // yazılar ilk kareden önce ölçülür
+    const float width = std::max(large->CalcTextSizeA(21, 1e6f, 0, title).x, small->CalcTextSizeA(16, 1e6f, 0, detail).x) + 96, height = 78;
+    const float pixels = screen_scale(window);
+    glfwSetWindowSize(window, int(width * pixels), int(height * pixels));
+    int left, top, across, down;
+    glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &left, &top, &across, &down);
+    glfwSetWindowPos(window, left + across - int((width + 24) * pixels), top + int(24 * pixels));
+    glfwSetInputMode(window, GLFW_STICKY_MOUSE_BUTTONS, GLFW_TRUE);  // iki bakış arasındaki basış kaçmasın
+    decline_focus(window);
+    glfwShowWindow(window);
+    while (!glfwWindowShouldClose(window)) {
+        new_frame(window);
+        ImDrawList* const list = ImGui::GetBackgroundDrawList();
+        const ImU32 gold = IM_COL32(214, 181, 122, 255);
+        list->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(19, 23, 31, 255));
+        list->AddRect(ImVec2(0.5f, 0.5f), ImVec2(io.DisplaySize.x - 0.5f, io.DisplaySize.y - 0.5f), (gold & 0x00FFFFFF) | 110u << IM_COL32_A_SHIFT);
+        draw_lale(list, ImVec2(38, 21), 28, gold, true);
+        list->AddText(large, 21, ImVec2(70, 15), IM_COL32(236, 234, 228, 255), title);
+        list->AddText(small, 16, ImVec2(70, 43), IM_COL32(146, 153, 166, 255), detail);
+        present(window);
+        glfwWaitEventsTimeout(60);
+        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS) return;
+    }
+}
+
 void run(GLFWwindow* window) {
     Host host;
     host.file = map_file;
@@ -158,6 +213,8 @@ void run(GLFWwindow* window) {
     host.density = screen_scale(window);
     host.large_type = true;
     host.gl = glfwGetProcAddress;
+    host.alarms_changed = [folder = host.settings] { keep_watch(folder, true); };
+    keep_watch(host.settings, false);
     App app(host);
     while (!glfwWindowShouldClose(window)) {
         // Simge durumunda veya başka çalışma alanındaysa çizilmez; yalnız geri geldi mi diye bakılır.
@@ -185,9 +242,11 @@ void run(GLFWwindow* window) {
 
 // `./main 390x844` o boyutta sabit bir pencere açar; telefon yerleşimlerini denemek için.
 int main(int count, char** arguments) {
+    if (count > 1 && std::string_view(arguments[1]) == "--bekci") return watch_alarms(vakit::config_directory(), count > 2);
+    const bool notice = count == 4 && std::string_view(arguments[1]) == "--haber";
     int width = 1360, height = 860;
     const bool fixed = count > 1;
-    if (fixed && (std::sscanf(arguments[1], "%dx%d", &width, &height) != 2 || width < 320 || height < 320)) {
+    if (fixed && !notice && (std::sscanf(arguments[1], "%dx%d", &width, &height) != 2 || width < 320 || height < 320)) {
         std::fprintf(stderr, "kullanım: %s [GENİŞLİKxYÜKSEKLİK], en az 320x320\n", arguments[0]);
         return 2;
     }
@@ -196,6 +255,11 @@ int main(int count, char** arguments) {
     if (!glfwInit()) return 1;
     glfwWindowHint(GLFW_RESIZABLE, !fixed);
     glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);  // verilen boyut dp'dir
+    if (notice) {  // yazılanı bölmesin: klavye odağını almaz
+        for (const int hint : {GLFW_VISIBLE, GLFW_DECORATED, GLFW_FOCUSED, GLFW_FOCUS_ON_SHOW}) glfwWindowHint(hint, GLFW_FALSE);
+        glfwWindowHint(GLFW_FLOATING, GLFW_TRUE);
+        width = 420, height = 78;
+    }
     GLFWwindow* window = glfwCreateWindow(width, height, "Vakit", nullptr, nullptr);
     if (!window) return glfwTerminate(), 1;
     glfwMakeContextCurrent(window);
@@ -206,7 +270,8 @@ int main(int count, char** arguments) {
 
     int status = 0;
     try {
-        run(window);
+        if (notice) show_notice(window, arguments[2], arguments[3]);
+        else run(window);
     } catch (const std::exception& error) {
         show_error(window, error.what());
         status = 1;

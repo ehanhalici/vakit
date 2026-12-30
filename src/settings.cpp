@@ -13,11 +13,18 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr char kFolder[] = "vakit", kFile[] = "vakit.conf", kPlaceFile[] = "yer.conf";
+constexpr char kFolder[] = "vakit", kFile[] = "vakit.conf", kPlaceFile[] = "yer.conf", kAlarmFile[] = "alarm.conf";
 
 // Asr ve HighLatitude sırasıyla
 constexpr const char* kAsr[] = {"erken", "sonraki"};
 constexpr const char* kHighLatitude[] = {"diyanet", "gece-yarisi", "yedide-bir", "aci"};
+
+// Alarmın dosyadaki adı: "ogle-cikis"
+std::string alarm_name(int prayer, AlarmEdge edge) {
+    constexpr const char* kPrayer[] = {"imsak", "gunes", "ogle", "ikindi", "aksam", "yatsi"};
+    constexpr const char* kEdge[] = {"giris", "kerahat", "cikis"};
+    return std::string(kPrayer[prayer]) + "-" + kEdge[int(edge)];
+}
 
 // `value` listedeyse karşılığı olan seçenek, değilse `choice` olduğu gibi kalır.
 template <class Choice, std::size_t N>
@@ -159,6 +166,32 @@ bool save_place(const fs::path& directory, const SavedPlace& place) {
              << "dilim = " << place.zone << '\n'
              << "rakim = " << place.location.elevation << '\n';
         write_common(file, place.location.latitude, place.location.longitude, place.method);
+    });
+}
+
+Alarms load_alarms(const fs::path& directory) {
+    Alarms alarms;
+    if (directory.empty()) return alarms;
+    const Values values = read_values(directory / kAlarmFile);
+    for (int prayer = 0; prayer < 6; ++prayer) {
+        for (const AlarmEdge edge : kAlarmEdges) {
+            const auto found = values.find(alarm_name(prayer, edge));
+            if (found == values.end() || !alarm_exists(prayer, edge)) continue;
+            const double minutes = parse_number(found->second).value_or(Alarms::kOff);
+            if (minutes >= 0 && minutes <= alarm_limit(edge)) alarms.at(prayer, edge) = int(minutes);
+        }
+    }
+    return alarms;
+}
+
+bool save_alarms(const fs::path& directory, const Alarms& alarms) {
+    return write_file(directory, kAlarmFile, [&](std::ostream& file) {
+        file << "# Vakit: alarmlar, o ana kaç dakika kala; yazmayan kapalıdır\n";
+        for (int prayer = 0; prayer < 6; ++prayer) {
+            for (const AlarmEdge edge : kAlarmEdges) {
+                if (const int minutes = alarms.at(prayer, edge); minutes >= 0) file << alarm_name(prayer, edge) << " = " << minutes << '\n';
+            }
+        }
     });
 }
 

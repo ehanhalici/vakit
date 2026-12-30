@@ -2,6 +2,7 @@
 // Biçim, elle de düzenlenebilen "ad = değer" satırlarıdır.
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -55,7 +56,7 @@ std::optional<Settings> load_settings(const std::filesystem::path& directory);
 bool save_settings(const std::filesystem::path& directory, const Settings& settings);
 
 // Seçilen yerin, vakitleri yer listesini okumadan hesaplamaya yeten bilgisi: <directory>/yer.conf.
-// Android widget'ı kullanır; uygulama her seçimde yazar.
+// Android widget'ı ve alarmlar kullanır; uygulama her seçimde yazar.
 struct SavedPlace {
     std::string name, country, zone;
     Location location;
@@ -63,5 +64,28 @@ struct SavedPlace {
 };
 std::optional<SavedPlace> load_place(const std::filesystem::path& directory);
 bool save_place(const std::filesystem::path& directory, const SavedPlace& place);
+
+// Alarmın bağlı olduğu an. Güneş vaktinde Kerahat öğle kerahatinin başı, Exit sabah kerahatinin sonudur;
+// güneşin girişi imsakın çıkışıdır, ayrıca yoktur.
+enum class AlarmEdge { Enter, Kerahat, Exit };
+constexpr AlarmEdge kAlarmEdges[] = {AlarmEdge::Enter, AlarmEdge::Kerahat, AlarmEdge::Exit};
+constexpr bool alarm_exists(int prayer, AlarmEdge edge) {  // kPrayerTimes sırası
+    return edge == AlarmEdge::Enter ? prayer != 1 : edge == AlarmEdge::Exit || prayer == 1 || prayer == 3;
+}
+constexpr int alarm_limit(AlarmEdge edge) { return edge == AlarmEdge::Enter ? 60 : 90; }  // en çok bu kadar dakika kala
+
+struct Alarms {
+    static constexpr int kOff = -1;
+    std::array<std::array<int, 3>, 6> minutes;  // o ana kaç dakika kala; 0 tam o an
+    Alarms() { for (auto& prayer : minutes) prayer.fill(kOff); }
+    int& at(int prayer, AlarmEdge edge) { return minutes[std::size_t(prayer)][std::size_t(edge)]; }
+    int at(int prayer, AlarmEdge edge) const { return minutes[std::size_t(prayer)][std::size_t(edge)]; }
+    bool any() const { return *this != Alarms(); }
+    bool operator!=(const Alarms& other) const { return minutes != other.minutes; }
+};
+
+// Dosya: <directory>/alarm.conf. Yazmayan, tanınmayan veya sınırı aşan alarm kapalıdır.
+Alarms load_alarms(const std::filesystem::path& directory);
+bool save_alarms(const std::filesystem::path& directory, const Alarms& alarms);
 
 }  // namespace vakit

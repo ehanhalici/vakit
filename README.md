@@ -14,7 +14,15 @@ Haritanın köşesindeki **Vakitler görünümü** düğmesi, gündüz ve gece y
 
 Her vaktin altındaki çubuk, o vakit geçtikçe dolar. Çubuktaki kırmızı bölüm kerahattir: güneş doğduktan sonra, öğleden hemen önce ve ikindinin sonunda. Sırası gelene kadar soluktur, kerahat girince parlak kırmızı dolar. Öğleninki kısa olduğundan, seçilebilsin diye biraz geniş çizilir. Öğle ve ikindi kerahatine bir saat kala geri sayım başlar; kerahat sürerken kalan süre kırmızıyla yazılır.
 
-Yerleşim pencereye uyar: büyük pencerede vakitler solda iri yazılı bir listede, dünya sağda durur; daha küçük geniş pencerede bilgiler tek şeritte, dikey ekranda haritanın altında alt alta, yatay telefonda ise köşelerde ve alttaki ince şeritte durur. Yazılar sistemin ekran ölçeğine göre büyür. Telefon görünümü bilgisayarda boyut verilerek denenebilir: `./main 390x844` veya `./main 844x390`.
+Yerleşim pencereye uyar: bilgisayarda vakitler solda bir listede, dünya sağda, Güneş ve Ay onun altında durur; dar veya uzun pencerede ve telefonda hepsi haritanın altında alt alta, yatay telefonda ise köşelerde ve alttaki ince şeritte durur. Yazılar sistemin ekran ölçeğine göre büyür. Telefon görünümü bilgisayarda boyut verilerek denenebilir: `./main 390x844` veya `./main 844x390`.
+
+### Alarm
+
+Vaktin girişine, çıkışına ve kerahate belirlenen süre kala kısa bir sesle haber verir. Vakte basınca satırı açılır, çubuğun ucundaki boş laleye basınca alarm eklenir. Lalenin içindeki sayı kaç dakika kala çalacağıdır; 0, tam o andır. Laleye basınca seçilir: sürüklenerek süresi değiştirilir, yanında çıkan × ile kaldırılır. Alarmlar her gün yinelenir.
+
+![Öğlenin çıkmasına 20 dakika kala kurulu alarm](example-alarm.png)
+
+Linux'ta pencere kapalıyken de çalar. Bunun için ilk alarmda programın küçük bir parçası oturum açılışına eklenir (`~/.config/autostart/vakit.desktop`), son alarm kaldırılınca silinir. Bildirim gösteren bir program yoksa haber küçük bir pencerede çıkar. Uyuyan bilgisayarın veya kapalı telefonun kaçırdığı alarm, 10 dakikadan eski değilse açılınca çalar.
 
 ## Yöntem
 
@@ -134,7 +142,7 @@ git config core.hooksPath .githooks
 
 ## Android
 
-Uygulama Android 8.0 ve üstünde çalışır; internet, konum ve depolama izni istemez. Derleme araçlarını `make` kendisi getirir. İlk çalıştırma yaklaşık 2 GB indirir ve Android SDK lisansının kabul edildiği anlamına gelir.
+Uygulama Android 8.0 ve üstünde çalışır; internet, konum ve depolama izni istemez. Bildirim iznini yalnız ilk alarm kurulurken sorar. Derleme araçlarını `make` kendisi getirir. İlk çalıştırma yaklaşık 2 GB indirir ve Android SDK lisansının kabul edildiği anlamına gelir.
 
 ```bash
 make android
@@ -143,6 +151,8 @@ make android
 Bu, geliştirirken kullanılan deneme paketidir; USB hata ayıklaması açık bir telefona `make android-install` kurar. Yayınlanan, küçültülmüş paketi `make android-apk` üretir.
 
 Ana ekrana eklenebilen yedi widget vardır: ikisi sıradaki vakti, biri aynısını ince şeritte, dördü altı vakti gösterir. Yer ve ayarlar uygulamada seçilenlerdir. Widget'lar arka planda çalışmaz: görünüşleri günde on kadar kez, vakit veya kerahat değişince yenilenir, geri sayımı Android'in kendi sayacı işletir. Uyuyan telefonu uyandırmazlar.
+
+Alarmlar da uygulama kapalıyken çalar; Android'e yalnız sıradaki alarm verilir. ASUS, Xiaomi, Huawei gibi bazı markalar kapalı uygulamanın alarmını engeller: telefonun ayarlarında Vakit'e "otomatik başlatma" izni verilmelidir. Bir alarm böyle kaçarsa açılan satırda "otomatik başlatma kapalı" yazar.
 
 `make android-release` Google Play'e yüklenecek paketleri (AAB) üretir: telefon ve akıllı saat. İmzaları için `android/keystore.properties` dosyasına `storeFile`, `storePassword`, `keyAlias` ve `keyPassword` yazılır; bu dosya depoya girmez. Dosya yoksa paketler bilgisayardaki deneme anahtarıyla imzalanır, Play bunu kabul etmez.
 

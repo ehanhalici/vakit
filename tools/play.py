@@ -38,6 +38,10 @@ from benchmark import RESULTS, ROOT, number, table
 
 OUTPUT = ROOT / "build/play"
 SIZE = (1360, 860)
+# Bu boyda programdaki yerler (ui/app.cpp arrange_broad)
+MAP_LEFT, MAP_TOP, MAP_RIGHT, MAP_BOTTOM = 481, 32, 1340, 462  # yer seçilirken aşağıya uzar
+CENTER = (MAP_LEFT + MAP_RIGHT) / 2, (MAP_TOP + MAP_BOTTOM) / 2
+PERIODS, PLACE, METHOD, DATE, TIMELINE = (580, 435), (100, 750), (100, 815), (118, 91), 549
 CHECKED = "--checked" in sys.argv  # tools/analyze.py: program denetim bayraklarıyla derlenmiş, yavaştır
 PATIENCE = 12 if CHECKED else 3  # saniye; bundan uzun yanıtsızlık donmadır
 SCENARIOS = {"idle": "Harita, dokunulmuyor", "periods": "Vakitler görünümü, dokunulmuyor", "pan": "Dünya haritasını kaydırma",
@@ -96,7 +100,18 @@ class Window:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
+        self.stop_watcher()
         shutil.rmtree(self.folder)
+
+    def stop_watcher(self):
+        """Oyun alarm kurduysa arkada bekçi kalmıştır (desktop/alarm.cpp); ayar klasöründen tanınır."""
+        for process in pathlib.Path("/proc").glob("[0-9]*"):
+            try:
+                ours = b"--bekci" in (process / "cmdline").read_bytes().split(b"\0") and f"XDG_CONFIG_HOME={self.folder}".encode() in (process / "environ").read_bytes().split(b"\0")
+                if ours:
+                    os.kill(int(process.name), signal.SIGTERM)
+            except OSError:
+                pass  # süreç bitti veya başkasının
 
     def findings(self):
         """Denetim derlemesinin yazdıkları (tools/analyze.py)."""
@@ -119,10 +134,6 @@ class Window:
     def size(self):
         g = self.window.get_geometry()
         return g.width, g.height
-
-    @property
-    def panel(self):
-        return self.size[1] - 156  # geniş yerleşimde alt şeridin üstü (ui/app.cpp arrange)
 
     # --- Girdi ---
 
@@ -168,7 +179,7 @@ class Window:
     def whole_world(self):
         for _ in range(3 if CHECKED else 1):  # yavaş derlemede iki tık çift sayılmayabilir
             for _ in range(2):
-                self.click(self.size[0] / 2, self.panel / 2, 0.03)
+                self.click(*CENTER, 0.03)
                 time.sleep(0.04)
             time.sleep(1)
 
@@ -203,13 +214,12 @@ class Window:
         for _ in range(2):
             self.escape()
             time.sleep(0.12)
-        width, _ = self.size
-        middle, height = (width / 2 - 400, self.panel / 2 - 100, 800, 250), self.panel / 2
-        self.move(width / 2, 300)
+        middle = (CENTER[0] - 350, CENTER[1] - 120, 700, 240)
+        self.move(*CENTER)
         time.sleep(0.15)
-        button = (12, self.panel - 44, 170, 34)
+        button = (PERIODS[0] - 85, PERIODS[1] - 17, 170, 34)
         before = self.pixels(*button)
-        self.click(90, self.panel - 27)
+        self.click(*PERIODS)
         self.until_change(button, before, "düğme yanıt vermiyor")
         # Bütün dünya görünürken tekerlek, 1.1.0'da programı sonsuz döngüye sokuyordu.
         self.whole_world()
@@ -218,9 +228,9 @@ class Window:
         self.until_change(middle, before, "tekerlek yanıt vermiyor")
         self.whole_world()  # yakınken deniz tek renktir, kaydığı görünmez
         before = self.pixels(*middle)
-        self.drag(width / 2 + 60, height, -170, 0, 6, 0.012)
+        self.drag(CENTER[0] + 60, CENTER[1], -170, 0, 6, 0.012)
         delay = self.until_change(middle, before, "harita sürüklenince kaymıyor")
-        self.click(90, self.panel - 27)
+        self.click(*PERIODS)
         if idle:
             for _ in range(4):  # yakın harita gibi arka plan işleri bitsin
                 time.sleep(1)
@@ -233,9 +243,9 @@ class Window:
 
     def check_search(self):
         """Yer seçimi her açılışta boş bir arama kutusuyla başlamalı ve yazılanı almalıdır."""
-        box, first = (52, 24, 330, 40), None
+        box, first = (MAP_LEFT + 52, MAP_TOP + 24, 330, 40), None
         for _ in range(3):
-            self.click(60, self.panel + 32)
+            self.click(*PLACE)
             time.sleep(1.5 if CHECKED else 0.8)
             empty = self.pixels(*box)
             first = empty if first is None else first
@@ -274,15 +284,14 @@ def play(window, seed, end, resize):
 
     def periods():
         for _ in range(pick([1, 2, 2, 2, 3, 5])):
-            window.click(90, window.panel - 27, pick([0, 0.004, 0.02, 0.08]))
+            window.click(*PERIODS, pick([0, 0.004, 0.02, 0.08]))
             time.sleep(pick([0, 0, 0.01, 0.03, 0.06, 0.1, 0.25, 0.7]))
 
     def drag():
-        width, _ = window.size
-        window.drag(between(300, width - 300), between(180, window.panel - 80), between(-280, 280), between(-90, 90), pick([1, 3, 10, 30]), pick([0, 0.004, 0.016]))
+        window.drag(between(MAP_LEFT + 200, MAP_RIGHT - 200), between(MAP_TOP + 100, MAP_BOTTOM - 80), between(-280, 280), between(-90, 90), pick([1, 3, 10, 30]), pick([0, 0.004, 0.016]))
 
     def wheel():
-        window.move(between(200, window.size[0] - 200), between(200, window.panel - 60))
+        window.move(between(MAP_LEFT + 20, MAP_RIGHT - 20), between(MAP_TOP + 60, MAP_BOTTOM - 60))
         which = pick([4, 4, 5])
         for _ in range(pick([1, 4, 12, 25])):
             window.button(True, which), window.button(False, which)
@@ -290,46 +299,52 @@ def play(window, seed, end, resize):
 
     def double():
         for _ in range(2):
-            window.click(between(300, 900), between(200, window.panel - 80), 0.02)
+            window.click(between(MAP_LEFT + 20, MAP_RIGHT - 20), between(MAP_TOP + 60, MAP_BOTTOM - 80), 0.02)
 
     def place():  # yer seçimi: aç, haritadan seç, kapat
-        window.click(60, window.panel + 32)
+        window.click(*PLACE)
         time.sleep(between(0, 0.8))
         for _ in range(pick([0, 1, 3])):
-            window.click(between(480, window.size[0] - 100), between(80, window.panel - 40))
+            window.click(between(MAP_LEFT + 20, MAP_RIGHT - 20), between(MAP_TOP + 80, SIZE[1] - 60))
             time.sleep(between(0, 0.2))
         if pick([True, False]):
             wheel(), drag()
         window.escape()
 
     def timeline():  # günün başka bir anı; bazen "Şimdi"ye dönülmez
-        width, _ = window.size
-        window.drag(between(400, width - 40), window.panel + 48, between(-300, 300), 0, 12, 0.008)
+        window.drag(between(MAP_LEFT + 20, MAP_RIGHT - 20), TIMELINE, between(-300, 300), 0, 12, 0.008)
 
     def days():
         for _ in range(pick([1, 3, 8])):
-            window.click(window.size[0] / 2 + pick([-87, 87]), 70)
+            window.click(DATE[0] + pick([-72, 72]), DATE[1])
             time.sleep(pick([0, 0.05]))
 
     def calendar():
-        window.click(window.size[0] / 2, 70)
+        window.click(*DATE)
         time.sleep(between(0, 0.3))
-        window.click(window.size[0] / 2 + between(-150, 150), between(100, 330))
+        window.click(between(50, 340), between(150, 400))
 
     def settings():
-        window.click(90, window.panel + 126)
+        window.click(*METHOD)
         time.sleep(between(0.05, 0.3))
-        window.click(between(20, 380), between(window.panel - 330, window.panel - 20))
+        window.click(between(50, 390), between(400, 780))
+
+    def alarm():  # bir vaktin satırını açar, lalelere basar ve sürükler
+        window.click(between(45, 425), between(250, 680))
+        for _ in range(pick([1, 3, 6])):
+            time.sleep(between(0, 0.2))
+            window.click(pick([between(30, 435), 41, 426]), between(250, 700))
+        window.drag(between(45, 425), between(250, 700), between(-150, 150), 0, 8, 0.01)
 
     def shape():
         for _ in range(pick([1, 4])):
-            window.window.configure(width=pick([390, 844, 1100, 1360, 1920]), height=pick([390, 844, 860, 1040]))
+            window.window.configure(width=pick([390, 500, 700, 844, 1000, 1200, 1360, 1920]), height=pick([390, 640, 844, 860, 1040]))
             window.display.sync()
             time.sleep(between(0, 0.3))
         broad()
 
-    def broad():  # imsakiyesi solda duran büyük pencere (ui/app.cpp arrange_broad)
-        width, height = pick([(1500, 820), (1920, 1040)])
+    def broad():  # imsakiyesi solda duran pencerenin öbür boyları
+        width, height = pick([(1200, 700), (1300, 1040), (1500, 820), (1920, 1040)])
         window.window.configure(width=width, height=height)
         window.display.sync()
         time.sleep(0.2)
@@ -349,22 +364,22 @@ def play(window, seed, end, resize):
 
     def tour():
         """Arka planda iş yapan her şeyi, çizim sürerken bir kez çalıştırır; denetim araçları ancak çalışan kodu görür."""
-        middle = window.size[0] / 2, window.panel / 2
+        middle = CENTER
         window.whole_world()
         window.move(*middle)
         for which in [4] * 16 + [5] * 6:  # gök görünürken yakın harita yüklenir
             window.button(True, which), window.button(False, which)
             time.sleep(0.03)
-        window.click(90, window.panel - 27)  # yüklenirken vakitler boyanır, gün ve yöntem değişir
-        days(), settings(), calendar()
+        window.click(*PERIODS)  # yüklenirken vakitler boyanır, gün ve yöntem değişir
+        days(), settings(), calendar(), alarm()
         window.escape()
         window.drag(*middle, -250, 60, 20, 0.016)
         time.sleep(3)
-        window.click(90, window.panel - 27)
+        window.click(*PERIODS)
         place(), timeline(), shape(), hide()
         window.escape()
 
-    actions = [periods] * 6 + [drag] * 4 + [wheel] * 3 + [double, place, place, timeline, days, calendar, settings] + ([shape, hide] if resize else [])
+    actions = [periods] * 6 + [drag] * 4 + [wheel] * 3 + [double, place, place, timeline, days, calendar, settings, alarm] + ([shape, hide] if resize else [])
     count = 0
     window.check_search()
     if CHECKED:
@@ -382,8 +397,7 @@ def play(window, seed, end, resize):
 
 def measure(window, hide, sampled=False):
     """Telefondaki senaryoların masaüstündeki karşılığı (tools/benchmark.py)."""
-    width, _ = window.size
-    middle = window.panel / 2
+    across, middle = CENTER
     result = {}
 
     def scenario(name, load=None, pause=0.2, seconds=5):
@@ -405,7 +419,7 @@ def measure(window, hide, sampled=False):
             return
         if load:
             time.sleep(0.5)
-            area, delays, begin = (width / 2 - 300, middle - 60, 600, 120), [], time.time()
+            area, delays, begin = (across - 300, middle - 60, 600, 120), [], time.time()
             while time.time() - begin < 3:
                 before = window.pixels(*area)
                 load(step + len(delays))
@@ -418,17 +432,17 @@ def measure(window, hide, sampled=False):
             result[name].update(p50=delays[len(delays) // 2], p95=delays[len(delays) * 95 // 100], longest=delays[-1])
 
     def pan(name):
-        window.move(width / 2, middle)
+        window.move(across, middle)
         window.button(True)
-        scenario(name, lambda i: window.move(width / 2 + 12 * abs((i + 1) % 60 - 30), middle), 0.016)
+        scenario(name, lambda i: window.move(across + 12 * abs((i + 1) % 60 - 30), middle), 0.016)
         window.button(False)
 
     time.sleep(2)
     scenario("idle")
-    window.click(90, window.panel - 27)
+    window.click(*PERIODS)
     time.sleep(1)
     scenario("periods")
-    window.click(90, window.panel - 27)
+    window.click(*PERIODS)
     pan("pan")
 
     def wheel(i):  # on beş tık içeri, on beş tık dışarı
@@ -436,7 +450,7 @@ def measure(window, hide, sampled=False):
         window.button(True, which), window.button(False, which)
     window.whole_world()  # hep aynı yerden başlasın; açık denizde yakınlaşınca görüntü değişmez
     scenario("zoom", wheel, 0.04)
-    window.click(60, window.panel + 32)
+    window.click(*PLACE)
     time.sleep(1.5)
     pan("select")
     window.escape()

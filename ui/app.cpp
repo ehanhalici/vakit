@@ -21,6 +21,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"  // GetInputTextState
+#include "../src/alarm.hpp"
 #include "../src/eclipse.hpp"
 #include "../src/places.hpp"
 #include "../src/prayer.hpp"
@@ -28,7 +29,9 @@
 #include "../src/sun.hpp"
 #include "../src/timezone.hpp"
 #include "labels.hpp"
+#include "lale.hpp"
 #include "map.hpp"
+#include "marks.hpp"
 #include "scene.hpp"
 #include "text.hpp"
 
@@ -55,7 +58,6 @@ constexpr ImU32 kAccent = IM_COL32(214, 181, 122, 255), kHover = IM_COL32(255, 2
 constexpr ImU32 kKerahat = IM_COL32(236, 104, 92, 255), kKerahatCell = IM_COL32(236, 104, 92, 34), kKerahatBar = IM_COL32(240, 66, 54, 255);
 constexpr ImU32 kSunColor = IM_COL32(232, 200, 134, 255), kMoonColor = IM_COL32(204, 211, 223, 255);
 constexpr ImU32 kCopper = IM_COL32(222, 124, 82, 255), kCopperDeep = IM_COL32(126, 56, 40, 255);  // tutulan Ay
-constexpr float kPlaceWidth = 350;  // geniş yerleşimde yer bilgisinin sütunu
 constexpr double kNearKm = 3;       // bu kadar yakındaysa yerin kendisi sayılır
 constexpr double kOpenSeaKm = 150;  // kıyıdan bundan uzakta yerin saat dilimi kullanılmaz
 
@@ -65,43 +67,47 @@ bool coloring() { return show_periods && mode == Mode::Sky; }  // vakit renkleri
 
 struct Fonts {
     ImFont *small, *body, *large, *title, *huge;
+    ImFont *mark, *chosen_mark;  // lalelerin içindeki rakamlar
     ImFont *note, *medium, *name, *headline, *clock, *number;  // yalnız Host::large_type ise; son ikisinde yalnız rakamlar vardır
 } fonts;
 
 // Aynı parçaların pencereye göre dört dizilişi.
 struct Layout {
     enum class Shape {
-        Broad,  // büyük masaüstü penceresi: solda imsakiye, sağda çerçeve içinde dünya ve altında bilgiler
-        Wide,   // masaüstü: tarih üstte ortada, altta tek şerit
+        Broad,  // bilgisayar penceresi: solda imsakiye, sağda çerçeve içinde dünya ve altında bilgiler
         Tall,   // dikey telefon ve tablet: üstte dünya, altta alt alta bilgiler
         Short,  // yatay telefon: harita tam ekran, tarih ve yer köşelerde, altta ince şerit
-    } shape = Shape::Wide;
+    } shape = Shape::Broad;
     ImVec2 display;
     ImVec2 map_low, map_high;  // haritanın penceresi; paneller üstünü örtebilir
     float header = 0;     // haritanın örtülmeyen kısmının üstü
     float panel = 0;      // ve altı; alt panel buradan başlar
     float cards = 0;      // Güneş ve Ay kartlarının yüksekliği; sığmıyorsa 0
     int columns = 6;      // vakitlerin sütun sayısı; 1 ise liste
-    float cell = 78;      // bir vaktin yüksekliği
+    float cell = 88;      // bir vaktin yüksekliği
     float map_latitude = 0;  // bütün dünya gösterilirken ortadaki enlem
 
     bool typing = false;  // ekran klavyesi açık: yalnız harita ve arama görünür
 
     // Yalnız Broad: soldaki sütun
     bool roomy = false;   // yazılar bir boy büyük
+    bool roomy_cards = false;  // kartların yazıları da
     float edge = 0;       // yazıların sol kenarı
     float inset = 0;      // vakit satırının zemini yazılardan bu kadar taşar
     float column = 0;     // yazıların genişliği
+    ImFont* number = nullptr;  // kalan sürenin rakamları
     float divider = 0;    // sütunu haritadan ayıran çizgi
     float top = 0, remaining = 0, rows = 0, place = 0;  // tarihin, kalan sürenin, vakitlerin ve yerin üstü
     float timeline = 0, cards_top = 0;  // haritanın altındaki gün çubuğu ve kartlar
+    float spare = 0;      // vakitlerin çevresinde, açılan satırın kullanabileceği toplam boşluk
 
     bool broad() const { return shape == Shape::Broad; }
-    bool wide() const { return shape == Shape::Wide || broad(); }  // fareyle kullanılan geniş pencere
     float map_width() const { return map_high.x - map_low.x; }
     bool tall() const { return shape == Shape::Tall; }
 } layout;
 constexpr float kPlaceHeight = 98, kTimelineHeight = 62, kCardHeight = 112, kMargin = 12, kButton = 34;
+constexpr float kLeastRow = 46;   // listede bir vaktin yüksekliği
+constexpr float kLeastMap = 130;  // vakitler liste olsun diye telefonda harita en çok bu kadar alçalır
 constexpr float kPhaseLine = 20;  // Ay yazısının satır aralığı
 constexpr const char* kPeriodsLabel = "Vakitler görünümü";
 
@@ -116,29 +122,37 @@ float whole_pixel(float value) {
     return start;
 }
 
-// Ölçüler 2560 x 1440 dp içindir (yüzde 150 ölçekli 4K); küçük pencerede boşluklar orantılı daralır, yazılar küçülür.
+// Ölçüler 2560 x 1440 dp içindir (yüzde 150 ölçekli 4K); küçük pencerede boşluklar orantılı daralır, yazılar küçülür,
+// sütun yazıların sığdığından dar olmaz.
 void arrange_broad(bool sky) {
-    const float w = layout.display.x, h = layout.display.y, k = std::min({w / 2560, h / 1440, 1.0f}), margin = 60 * k;
+    const float w = layout.display.x, h = layout.display.y, k = std::min({w / 2560, h / 1440, 1.0f}), margin = 60 * k, side = std::max(35 * k, 14.0f);
     layout.shape = Layout::Shape::Broad;
-    layout.roomy = k > 0.8f;
+    layout.roomy = fonts.number && k > 0.8f;
     layout.columns = 1;
-    layout.inset = 28 * k, layout.edge = 50 * k + layout.inset, layout.column = 724 * k, layout.divider = std::round(870 * k);
+    layout.inset = std::max(28 * k, 12.0f), layout.edge = std::max(50 * k, 12.0f) + layout.inset;
+    layout.column = std::max(724 * k, std::clamp(0.36f * w, 264.0f, 350.0f));
+    layout.divider = std::round(layout.edge + layout.column + std::max(68 * k, 20.0f));
+    layout.number = layout.roomy ? fonts.number : fonts.clock && layout.column >= 350 && h >= 760 ? fonts.clock : fonts.huge;
     const float line = layout.roomy ? fonts.medium->FontSize : fonts.body->FontSize;
     layout.top = margin;
     layout.remaining = layout.top + (layout.roomy ? fonts.headline : fonts.huge)->FontSize + 2 * line + 18 + 40 * k;
-    const float above = layout.remaining + line + 6 + (layout.roomy ? fonts.number : fonts.clock)->FontSize;
+    const float above = layout.remaining + line + 6 + layout.number->FontSize;
     layout.place = h - margin - (layout.roomy ? 130 : 120);
-    layout.cell = std::min((layout.place - above - 40 * k) / 6, 136.0f);
+    layout.cell = std::clamp((layout.place - above - std::max(40 * k, 24.0f)) / 6, kLeastRow, 136.0f);
     layout.rows = (above + layout.place - 6 * layout.cell) / 2;
+    layout.spare = std::max(0.0f, layout.place - above - 6 * layout.cell - 16);
 
-    layout.map_low = ImVec2(whole_pixel(905 * k), whole_pixel(margin));
-    layout.map_high = ImVec2(whole_pixel(w - 35 * k - 1), whole_pixel(h - margin));
+    layout.map_low = ImVec2(whole_pixel(layout.divider + side), whole_pixel(margin));
+    layout.map_high = ImVec2(whole_pixel(w - side - 1), whole_pixel(h - margin));
     if (sky) {  // yer seçilirken harita aşağıya kadar uzar
         float bar = layout.roomy ? 76 : 56, after = layout.roomy ? 64 : 36;  // çubuğun haritaya ve kartlara uzaklığı
-        layout.cards = layout.roomy ? 190 : kCardHeight;
-        const float room = layout.map_high.y - layout.map_low.y - bar - after - layout.cards, map = std::min(room, layout.map_width() / 2);  // dünya 2:1'dir
-        const float spare = std::min((room - map) / 3, 40.0f);
+        const float whole = layout.map_high.y - layout.map_low.y - bar - after, world = layout.map_width() / 2;  // dünya 2:1'dir
+        layout.roomy_cards = layout.roomy || (fonts.note && world >= 380 && whole >= world + 190);
+        layout.cards = layout.roomy_cards ? 190 : kCardHeight;
+        const float room = whole - layout.cards, map = std::min(room, world), spare = std::min((room - map) / 3, 40.0f);
         bar += spare, after += spare;
+        // Uzun pencerede artan yer üste ve alta bölünür.
+        layout.map_low.y = whole_pixel(layout.map_low.y + std::max(0.0f, room - map - 3 * spare - 80) / 2);
         layout.map_high.y = whole_pixel(layout.map_low.y + map);
         layout.timeline = layout.map_high.y + bar;
         layout.cards_top = layout.timeline + after;
@@ -151,22 +165,23 @@ void arrange(ImVec2 display) {
     layout = {};
     layout.display = layout.map_high = display;
     const float w = display.x, h = display.y;
-    if (fonts.clock && w >= 1500 && h >= 820 && h <= 0.7f * w) return arrange_broad(mode == Mode::Sky);
-    layout.shape = w >= 1100 && h >= 560 && h <= 0.7f * w ? Shape::Wide : h > 0.62f * w ? Shape::Tall : Shape::Short;
-    const bool sky = mode == Mode::Sky;
-    if (!sky && touching() && ImGui::GetIO().WantTextInput) {
+    const bool sky = mode == Mode::Sky, typing = !sky && touching() && ImGui::GetIO().WantTextInput;
+    // Vakitler haritanın yanına ancak ikisi de sıkışmayacaksa geçer; uzun pencerede her şey alt alta sığar.
+    const bool phone = w < 480 || typing, column = w < 1200 || (h >= w && h >= 694 + 0.4f * w);
+    if (!phone && !column && h >= 660) return arrange_broad(sky);
+    const bool tall = h > (phone ? 0.62f : 0.72f) * w;
+    layout.shape = tall ? Shape::Tall : Shape::Short;
+    if (typing) {
         layout.typing = true, layout.panel = h;
-    } else if (layout.wide()) {
-        layout.header = sky ? 122 : 0;
-        layout.panel = h - 156;
     } else if (layout.shape == Shape::Short) {
         // Avrupa ile Asya'nın kuzeyi görünsün; güneyde yalnız okyanus örtülür.
-        layout.cell = 66, layout.panel = h - 132;
+        layout.cell = 76, layout.panel = h - 142;
         // Çok alçak ekranda da kışın Güneş ve altındaki pay görünsün.
         layout.map_latitude = std::min(18.0f, layout.panel / 2 / (w / 360) - 31);
     } else {
-        const float row = w >= 600 ? 80 : 150;  // vakitlerin en az yüksekliği: tek sıra veya 3 x 2
-        layout.columns = w >= 600 ? 6 : 3;
+        const int grid = w >= 480 ? 6 : 3;  // liste sığmazsa: tek sıra, telefonda 3 x 2
+        const float row = grid == 6 ? 90 : 170, list = 6 * kLeastRow;  // en az yükseklikleri
+        layout.columns = grid;
         float used = kPlaceHeight + kMargin;
         if (!sky) {  // harita büyüsün diye yalnız yer ve vakitler
             layout.panel = h - used - row;
@@ -175,12 +190,19 @@ void arrange(ImVec2 display) {
         }
         used += kTimelineHeight;
         layout.header = w >= 600 ? 122 : 108;
-        layout.panel = std::min(layout.header + w / 2, h - used - row);  // dünya 2:1'dir
-        float left = h - layout.panel - used;
-        if (left >= kCardHeight + kMargin + row) layout.cards = kCardHeight, left -= kCardHeight + kMargin;
-        if (left >= 6 * 40) layout.columns = 1;
-        else if (left >= 150) layout.columns = 3;
-        layout.cell = left * layout.columns / 6;
+        const float world = w / 2, cards = kCardHeight + kMargin, room = h - layout.header - used;  // dünya 2:1'dir
+        const float least = std::min(world, std::max(kLeastMap, 0.28f * w));
+        // Önce liste ile kartlar, sonra yalnız liste.
+        layout.columns = room >= least + list ? 1 : grid;
+        const float times = layout.columns == 1 ? list : row;
+        if (room >= (layout.columns == 3 ? world : least) + times + cards) layout.cards = kCardHeight;
+        const float below = times + (layout.cards > 0 ? cards : 0), map = std::min(world, room - below);
+        layout.panel = layout.header + map;
+        // Alçalan haritada kuzey görünsün; güneyde yalnız okyanus kesilir.
+        const float half = map / 2 / (w / 360);
+        layout.map_latitude = std::max(0.0f, std::min({18.0f, 90 - half, half - 31}));
+        if (layout.columns == 1) layout.spare = layout.cards > 0 ? 18 : 8;
+        layout.cell = (room - map - (layout.cards > 0 ? cards : 0)) * layout.columns / 6;
     }
 }
 
@@ -337,10 +359,19 @@ void select_spot(Spot next) {
     wanted.changed = true;
 }
 
-// Android'de ana ekrandaki widget uygulama çalışmadan hesaplar; yer listesini okumasın.
+// Android'de ana ekrandaki widget, her yerde de alarmlar uygulama çalışmadan hesaplanır; yer listesini okumasınlar.
 void inform_widget() {
-    if (current_platform() != Platform::Android) return;
     save_place(settings_folder, {wanted.spot.name, wanted.spot.country, wanted.spot.zone, wanted.spot.location, wanted.method});
+}
+
+Alarms alarms;
+std::function<void()> alarms_changed;       // Host::alarms_changed
+std::function<const char*()> alarm_warning;  // Host::alarm_warning
+
+void save_alarm_settings() {
+    inform_widget();
+    if (!save_alarms(settings_folder, alarms)) std::fprintf(stderr, "vakit: alarmlar kaydedilemedi: %s\n", settings_folder.string().c_str());
+    if (alarms_changed) alarms_changed();
 }
 
 bool first_run = false;  // kayıtlı ayar yok: program yer seçimiyle açılır
@@ -349,6 +380,7 @@ bool first_run = false;  // kayıtlı ayar yok: program yer seçimiyle açılır
 void remember() {
     first_run = false;
     inform_widget();
+    if (alarms.any() && alarms_changed) alarms_changed();
     const Spot& s = wanted.spot;
     const std::string place = s.distance > 0 || s.country.empty() ? "" : s.name;
     if (!save_settings(settings_folder, {place, s.location.latitude, s.location.longitude, wanted.method})) {
@@ -388,6 +420,11 @@ void move_days(int days) {
 // --- Çizim ---
 
 float text_width(ImFont* font, const std::string& value) { return font->CalcTextSizeA(font->FontSize, 1e6f, 0, value.c_str()).x; }
+
+// Uzun metni panele sığdırır.
+std::string fit(ImFont* font, const std::string& value, float width) {
+    return shorten(value, width, [font](const std::string& text) { return text_width(font, text); });
+}
 
 // Sığan ilk yazı tipi; büyükten küçüğe verilir.
 ImFont* fitting(std::initializer_list<ImFont*> choices, const std::string& value, float width) {
@@ -561,7 +598,7 @@ std::optional<EclipseButton> eclipse_button() {
     const Eclipse* e = mode == Mode::Sky && layout.cards == 0 ? todays_eclipse() : nullptr;
     if (!e || !e->visible) return {};
     const LabelBox before = periods_button();
-    const float left = before.right + 6, limit = (layout.wide() ? layout.map_high.x - kMargin : settings_button().left) - 6;
+    const float left = before.right + 6, limit = (layout.broad() ? layout.map_high.x - kMargin : settings_button().left) - 6;
     EclipseButton button{{left, before.top, 0, before.bottom}, {}, true};
     for (const std::string& text : {std::string(eclipse_title(*e)) + "  " + clock_text(e->from) + " – " + clock_text(e->to), std::string(eclipse_title(*e)), std::string("Tutulma")}) {
         button.text = text, button.box.right = left + text_width(fonts.small, text) + 60;
@@ -585,7 +622,7 @@ LabelScene label_scene(const MapView& map, float ceiling) {
     LabelScene scene;
     scene.area = {layout.map_low.x, ceiling, layout.map_high.x, layout.panel};
     scene.buttons = {periods_button()};
-    if (!layout.wide()) scene.buttons.push_back(settings_button());
+    if (!layout.broad()) scene.buttons.push_back(settings_button());
     if (const auto button = eclipse_button()) {
         scene.buttons.push_back(button->box);
         if (eclipse_open) scene.buttons.push_back(lens_box(button->box));
@@ -820,7 +857,7 @@ void show_header() {
     const std::string date = format("%d %s %d", day.date.day, kMonths[day.date.month - 1], day.date.year);
     ImFont* const large = layout.roomy ? fonts.headline : broad ? fonts.huge : corner ? fonts.large : layout.header >= 122 ? fonts.huge : fonts.title;
     ImFont* const line = layout.roomy ? fonts.medium : fonts.body;
-    ImFont* const font = broad ? large : corner ? fitting({fonts.large, fonts.body}, hijri, layout.display.x * 0.45f)
+    ImFont* const font = broad ? fitting({large, fonts.title, fonts.large, fonts.body}, hijri, layout.column) : corner ? fitting({fonts.large, fonts.body}, hijri, layout.display.x * 0.45f)
                                 : fitting({large, fonts.title, fonts.large, fonts.body}, hijri, layout.display.x - 24);
     const float hijri_width = text_width(font, hijri), date_width = text_width(line, date);
     const float panel = std::max(hijri_width + 2 * kMargin, date_width + 120);
@@ -961,8 +998,237 @@ void show_timeline(ImDrawList* list, ImVec2 corner, float width) {
     }
 }
 
+// --- Alarmlar ---
+
+constexpr double kChosenTime = 5;   // dokunulmayan seçim bu kadar saniye sonra kalkar
+constexpr int kUsualAlarm = 15;     // yeni alarm bu kadar dakika kala
+constexpr float kReach = 22;        // laleye bu kadar yakın basılabilir
+constexpr float kLeastStep = 4;     // sürüklerken 5 dakikanın en az genişliği; uzun vakitte lale parmaktan yavaş gider
+
+// Alarmların kurulduğu açık satır
+struct Editor {
+    int prayer = -1;       // açık vakit; -1 hiçbiri
+    int chosen = -1;       // seçili alarm (AlarmEdge); sürüklenebilir, yanında kaldırma düğmesi vardır
+    int pressed = -1;      // parmağın altındaki: AlarmEdge, kCrossPressed veya -1
+    bool dragging = false;
+    float press_x = 0;
+    int press_minutes = 0;
+    double touched = 0;    // son dokunma, ImGui saati
+    std::array<std::array<int, 3>, 6> removed{};  // kaldırılan alarmın süresi, yeniden eklenirse; 0 ise kUsualAlarm
+} editor;
+constexpr int kCrossPressed = 100;
+
+// Satırdaki vaktin günü ve süresi; geceleyin süren veya sıradaki vakit komşu günün olabilir.
+struct RowTimes {
+    double start, end;
+    const PrayerTimes* day;
+    const std::optional<PrayerTimes>* tomorrow;
+};
+
+bool warns(int prayer, AlarmEdge edge) { return prayer == 1 || edge == AlarmEdge::Kerahat; }  // kerahatin alarmı kırmızıdır
+
+// İçi dolu lale kurulu alarmdır ve kaç dakika kala olduğunu yazar, boş lale eklenecek yerdir. `top` üst ucu.
+void draw_mark(ImDrawList* list, float x, float top, float width, ImU32 color, int minutes, bool numbered) {
+    draw_lale(list, ImVec2(x, top), width, color, minutes >= 0);
+    if (minutes < 0 || !numbered) return;
+    ImFont* const font = width >= kChosenMark ? fonts.chosen_mark : fonts.mark;
+    text(list, font, ImVec2(x, top + 0.6f * width * kLaleRatio - 0.54f * font->FontSize), kInk, std::to_string(minutes), 0.5f);
+}
+
+ImU32 mark_color(int prayer, AlarmEdge edge, bool chosen) {
+    if (warns(prayer, edge)) return chosen ? kKerahat : IM_COL32(196, 88, 78, 255);
+    return chosen ? kAccent : IM_COL32(168, 143, 98, 255);
+}
+
+// Alarmın çubuktaki yerini gösteren ince çizgi; laleye uzanır.
+void draw_tick(ImDrawList* list, float x, float top, float height, ImU32 color) {
+    list->AddRectFilled(ImVec2(std::round(x) - 0.75f, top), ImVec2(std::round(x) + 0.75f, top + height), color);
+}
+
+// Seçili günde ve iki yanında çalacak alarmlar
+struct Alarm {
+    int prayer;
+    AlarmEdge edge;
+    int minutes;
+    double time;
+};
+std::vector<Alarm> alarms_around() {
+    std::vector<Alarm> found;
+    const std::optional<PrayerTimes> days[] = {day.yesterday, day.diyanet, day.tomorrow, std::nullopt};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const std::optional<PrayerTimes> times = days[i];
+        if (!times) continue;
+        for (int prayer = 0; prayer < 6; ++prayer) {
+            for (const AlarmEdge edge : kAlarmEdges) {
+                const int minutes = alarms.at(prayer, edge);
+                if (minutes < 0) continue;
+                if (const auto span = alarm_span(*times, days[i + 1], prayer, edge)) found.push_back({prayer, edge, minutes, span->at(minutes)});
+            }
+        }
+    }
+    return found;
+}
+
+// Kapalı satırın çubuğuna düşen alarmlar; `mark` lalenin genişliğidir. Lalelere basılırsa alarmı döner.
+std::optional<Alarm> show_marks(ImDrawList* list, const RowTimes& row, float left, float right, float top, float mark) {
+    if (!alarms.any()) return {};
+    std::vector<Alarm> here;
+    for (const Alarm& alarm : alarms_around()) {
+        if (alarm.time < row.start || alarm.time >= row.end) continue;
+        if (alarm.prayer == editor.prayer) continue;  // açık satırda zaten görünür
+        bool same = false;  // biten ile giren vaktin alarmı aynı andaysa tek lale
+        for (const Alarm& other : here) same |= std::fabs(other.time - alarm.time) < 1 && other.minutes == alarm.minutes;
+        if (!same) here.push_back(alarm);
+    }
+    std::vector<AlarmMark> marks;
+    for (const Alarm& alarm : here) marks.push_back({left + (right - left) * float((alarm.time - row.start) / (row.end - row.start)), mark});
+    const Marks placed = place_marks(marks, -1, 0, left - mark / 2, right + mark / 2, kMarkGap);
+    const bool numbered = mark >= kClosedMark;
+    const float tick = numbered ? 3 : 2;
+    std::optional<Alarm> under;
+    for (std::size_t i = 0; i < here.size(); ++i) {
+        const ImU32 color = mark_color(here[i].prayer, here[i].edge, false);
+        draw_tick(list, marks[i].at, top, tick, color);
+        draw_mark(list, placed.centers[i], top + tick, mark, color, here[i].minutes, numbered);
+        if (numbered && near_mouse(ImVec2(placed.centers[i], top + tick + mark * kLaleRatio / 2), mark * 0.7f)) under = here[i];
+    }
+    return under;
+}
+
+const char* alarm_name(int prayer, AlarmEdge edge) {
+    if (edge == AlarmEdge::Enter) return "Girişine alarm";
+    if (edge == AlarmEdge::Kerahat) return prayer == 1 ? "Öğle kerahatine alarm" : "Kerahatine alarm";
+    return prayer == 1 ? "Kerahatin bitişine alarm" : "Çıkışına alarm";
+}
+
+constexpr float kOpenTick = 4, kOpenBelow = kOpenTick + kChosenMark * kLaleRatio + 2;  // açık satırda çubuğun altı
+
+// Açık satırın çubuğu, laleleri ve dokunmaları. Satırın kendi düğmesi az önce konmuş olmalıdır. `top` çubuğun üstü,
+// `draw_bar(sol)` çubuğu oradan sağ uca çizer.
+template <class Bar>
+void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float right, float top, float thick, Bar draw_bar) {
+    const int prayer = editor.prayer;
+    const bool active = ImGui::IsItemActive(), pressed = ImGui::IsItemActivated(), released = ImGui::IsItemDeactivated(), hovered = ImGui::IsItemHovered();
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const double time = ImGui::GetTime();
+
+    // Girişin alarmı çubuğun başından önceye düşer: vakitten önceki 60 dakika noktalı olarak eklenir.
+    const float lead = alarms.at(prayer, AlarmEdge::Enter) >= 0 ? lead_width(right - left) : 0, bar_left = std::round(left + lead);
+    draw_bar(bar_left);
+    if (lead > 0) {
+        for (int i = 0; 6 + 7 * i < int(lead); ++i) {
+            const float x = bar_left - 6 - 7 * float(i);
+            list->AddRectFilled(ImVec2(std::max(left, x - 3.5f), top), ImVec2(x, top + thick), (kAccent & 0x00FFFFFF) | 110u << IM_COL32_A_SHIFT);
+        }
+        list->AddRectFilled(ImVec2(bar_left - 2, top - 4), ImVec2(bar_left, top + thick + 4), kText);
+    }
+    auto position = [&](double when) {
+        if (when < row.start) return bar_left - lead * float((row.start - when) / 3600);
+        return bar_left + (right - bar_left) * float(std::min(1.0, (when - row.start) / (row.end - row.start)));
+    };
+
+    struct Point {
+        AlarmEdge edge;
+        AlarmSpan span;
+    };
+    std::vector<Point> points;
+    std::vector<AlarmMark> marks;
+    int chosen = -1;
+    if (editor.chosen >= 0 && !active && time - editor.touched > kChosenTime) editor.chosen = -1;
+    for (const AlarmEdge edge : kAlarmEdges) {
+        const auto span = alarm_span(*row.day, *row.tomorrow, prayer, edge);
+        if (!span) continue;
+        const int minutes = alarms.at(prayer, edge);
+        if (int(edge) == editor.chosen) chosen = int(points.size());
+        marks.push_back({position(minutes < 0 ? span->to : span->at(minutes)), int(edge) == editor.chosen ? kChosenMark : kOpenMark});
+        points.push_back({edge, *span});
+    }
+    if (chosen < 0) editor.chosen = -1;  // o gün böyle bir an yok
+    const Marks placed = place_marks(marks, chosen, editor.dragging ? 0 : kCross, left - kMarkOverhang, right + kMarkOverhang, kMarkGap);
+
+    const float under = top + thick, middle = under + kOpenTick + kOpenMark * kLaleRatio / 2;
+    int near = -1;  // farenin altındaki: noktanın sırası, kCrossPressed veya -1
+    if (mouse.y > top - 4 && mouse.y < under + kOpenBelow + 10) {
+        float least = kReach;
+        auto closer = [&](float x, int which) {
+            if (const float away = std::fabs(mouse.x - x); away < least) least = away, near = which;
+        };
+        for (std::size_t i = 0; i < points.size(); ++i) closer(placed.centers[i], int(points[i].edge));
+        if (chosen >= 0 && !editor.dragging) closer(placed.cross, kCrossPressed);
+    }
+
+    if (active || (hovered && (ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0))) editor.touched = time;
+    if (pressed) editor.pressed = near, editor.press_x = mouse.x, editor.touched = time;
+    if (pressed && near >= 0 && near == editor.chosen) editor.press_minutes = alarms.at(prayer, AlarmEdge(near));
+    if (active && chosen >= 0 && editor.pressed == editor.chosen) {  // yalnız seçili lale sürüklenir
+        if (std::fabs(mouse.x - editor.press_x) > 4) editor.dragging = true;
+        if (editor.dragging) {
+            const Point& point = points[std::size_t(chosen)];
+            const float minute = point.edge == AlarmEdge::Enter ? lead / 60 : (right - bar_left) / float((row.end - row.start) / 60);
+            const int limit = std::min(alarm_limit(point.edge), int((point.span.to - point.span.from) / 60)) / 5 * 5;
+            const int moved = int(std::lround((editor.press_x - mouse.x) / std::max(kLeastStep, 5 * minute))) * 5;
+            alarms.at(prayer, point.edge) = std::clamp(editor.press_minutes + moved, 0, limit);
+            editor.touched = time;
+        }
+    }
+    if (released) {
+        editor.touched = time;
+        if (editor.dragging) {
+            if (alarms.at(prayer, AlarmEdge(editor.chosen)) != editor.press_minutes) save_alarm_settings();
+        } else if (near != editor.pressed || !hovered) {
+            // başka yerde bırakıldı: vazgeçti
+        } else if (near == kCrossPressed && chosen >= 0) {
+            const AlarmEdge edge = points[std::size_t(chosen)].edge;
+            int& minutes = alarms.at(prayer, edge);
+            editor.removed[std::size_t(prayer)][std::size_t(edge)] = minutes, minutes = Alarms::kOff;
+            editor.chosen = -1, forget_touch(), save_alarm_settings();
+        } else if (near >= 0 && near <= int(AlarmEdge::Exit)) {
+            if (int& minutes = alarms.at(prayer, AlarmEdge(near)); minutes < 0) {
+                const int before = editor.removed[std::size_t(prayer)][std::size_t(near)];
+                minutes = before > 0 ? before : kUsualAlarm;
+                save_alarm_settings();
+            }
+            editor.chosen = near;
+        } else if (editor.chosen >= 0) {
+            editor.chosen = -1;
+        } else {
+            editor.prayer = -1, forget_touch();
+        }
+        editor.dragging = false, editor.pressed = -1;
+    }
+
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const AlarmEdge edge = points[i].edge;
+        const int minutes = alarms.at(prayer, edge);
+        const bool bright = int(i) == chosen || (near == int(edge) && !touching());
+        const ImU32 color = mark_color(prayer, edge, bright);
+        if (minutes >= 0) draw_tick(list, marks[i].at, under, kOpenTick, color);
+        draw_mark(list, placed.centers[i], under + kOpenTick, marks[i].width, minutes < 0 && !bright ? kFaint : color, minutes, true);
+    }
+    if (chosen >= 0 && !editor.dragging) {
+        const ImVec2 center(std::round(placed.cross), std::round(middle));
+        const bool lit = near == kCrossPressed && !touching();
+        list->AddCircleFilled(center, kCross / 2 - 1, kSurface, 24);
+        list->AddCircle(center, kCross / 2 - 1, lit ? kText : kFaint, 24);
+        for (const float side : {-1.0f, 1.0f}) list->AddLine(ImVec2(center.x - 3.5f, center.y - 3.5f * side), ImVec2(center.x + 3.5f, center.y + 3.5f * side), kText, 1.5f);
+    }
+    if (!hovered || touching() || near < 0) return;
+    ImGui::SetMouseCursor(near == editor.chosen ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_Hand);
+    if (active) return;
+    if (near == kCrossPressed) return tooltip("Alarmı kaldır", {});
+    if (const int minutes = alarms.at(prayer, AlarmEdge(near)); near != editor.chosen) {
+        for (const Point& point : points) {
+            if (int(point.edge) == near) tooltip(alarm_name(prayer, point.edge), minutes < 0 ? std::vector<Row>{} : std::vector<Row>{{"Çalar", clock_text(point.span.at(minutes))}});
+        }
+    }
+}
+
+float list_growth = 0;  // açık satır yüzünden vakit listesinin aşağı uzaması
+
 void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
+    list_growth = 0;
     if (!day.diyanet) {
+        editor.prayer = editor.chosen = -1;
         const char* const message = "Diyanet kuralı bu enlemde bugün için vakit tanımlamıyor.";
         const float line = std::min(width - 24, text_width(fonts.body, message) + 1);
         list->AddText(fonts.body, fonts.body->FontSize, ImVec2(corner.x + (width - line) / 2, corner.y + 18), kDim,
@@ -988,10 +1254,17 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
     if (text_width(fonts.small, kerahat) > width / layout.columns - 8) kerahat.erase(0, kerahat.find(' ') + 1);  // dar hücrede yalnız süre
     // Vaktin çubuğu: başından bir sonraki vakte kadar. Kerahatin yeri baştan soluk kırmızıdır, çubuk oraya
     // gelince parlak kırmızı dolar. Vakitler görünümünde çubuk haritadaki rengi alır, onun anahtarı olur.
+    auto row_times = [&](int i) {
+        const std::optional<PrayerTimes> *of = &day.diyanet, *after = &day.tomorrow;
+        static const std::optional<PrayerTimes> unknown;
+        if (i != current) return RowTimes{times.*kPrayers[i].time, i < 5 ? times.*kPrayers[i + 1].time : day.tomorrow ? day.tomorrow->imsak : NAN, &**of, after};
+        if (day.yesterday && (*day.yesterday).*kPrayers[i].time == current_time) of = &day.yesterday, after = &day.diyanet;
+        else if (day.tomorrow && (*day.tomorrow).*kPrayers[i].time == current_time) of = &day.tomorrow, after = &unknown;
+        return RowTimes{current_time, next_time, &**of, after};
+    };
     auto bar = [&](int i, ImVec2 low, float length, float height = 4) {
-        const bool is_current = i == current;
-        const double start = is_current ? current_time : times.*kPrayers[i].time;
-        const double end = is_current ? next_time : i < 5 ? times.*kPrayers[i + 1].time : day.tomorrow ? day.tomorrow->imsak : NAN;
+        const RowTimes row = row_times(i);
+        const double start = row.start, end = row.end;
         if (!(end > start)) return;
         const bool past = selected_time >= end;
         low = ImVec2(std::round(low.x), std::round(low.y));
@@ -1018,55 +1291,104 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
             segment(from, from + wide * done, past ? faint(kKerahatBar, 160) : kKerahatBar);
         }
     };
-    const float column = width / layout.columns, gap = layout.broad() ? 0 : layout.wide() ? 4 : 3;
+    const float column = width / layout.columns, gap = layout.broad() ? 0 : 3;
     const bool rows_only = layout.columns == 1;  // liste: ad solda, saat sağda
+    // Alarm kurulan vakit listede yerinde uzar, öbürleri biraz kısalır; şeritte bütün hücrelerin yerini alır.
+    const float whole = layout.cell * 6 / layout.columns;
+    if (editor.prayer >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        if (mouse.x < corner.x || mouse.x > corner.x + width || mouse.y < corner.y - 8 || mouse.y > corner.y + whole + 8) editor.prayer = -1;
+    }
+    if (editor.prayer < 0) editor.chosen = -1, editor.dragging = false;
+    const int open = editor.prayer;
+    const bool alone = open >= 0 && !rows_only;
+    const bool big = fonts.clock && layout.broad() && layout.cell >= 100 && layout.column >= 350;
+    ImFont* const row_clock = !layout.broad() ? fonts.large : big ? fonts.clock : layout.cell >= 66 && layout.column >= 300 ? fonts.huge : layout.cell >= 60 ? fonts.title : fonts.large;
+    const float thick = big ? 6 : 4, under_clock = layout.broad() ? 8 : 1;  // çubuğun kalınlığı ve saate uzaklığı
+    const float needed = row_clock->FontSize + under_clock + thick + kOpenBelow + (big ? 20 : layout.broad() ? 4 : 0);
+    float grown = rows_only && open >= 0 ? std::max(0.0f, needed + 2 - layout.cell) : 0;
+    const float borrowed = std::min(grown, layout.spare), shrunk = (grown - borrowed) / 5;
+    if (!layout.broad()) list_growth = borrowed;
+    float next_top = corner.y - (layout.broad() ? borrowed / 2 : 0);  // dikey ekranda liste aşağı uzar
     for (int i = 0; i < 6; ++i) {
         const int x_index = i % layout.columns, y_index = i / layout.columns;
         // Tek sırada hücreler şeride tam oturur; alt alta dizilince aralarında boşluk kalır.
         const float space = layout.columns == 6 ? 0 : rows_only ? 2 : 6;
         ImVec2 low(corner.x + x_index * column + gap, corner.y + y_index * layout.cell);
         ImVec2 high(corner.x + (x_index + 1) * column - gap, low.y + layout.cell - space);
+        if (rows_only) {
+            low.y = next_top, high.y = low.y + layout.cell - space + (i == open ? grown : open >= 0 ? -shrunk : 0);
+            next_top = high.y + space;
+        } else if (alone) {
+            if (i != open) continue;
+            low = ImVec2(corner.x + gap, corner.y), high = ImVec2(corner.x + width - gap, corner.y + whole - space);
+            const float excess = std::max(0.0f, high.y - low.y - 110) / 2;  // iki sıralık yerde ortada dursun
+            low.y += excess, high.y -= excess;
+        }
         bool is_current = i == current, is_next = i == next % 6;
         ImGui::SetCursorScreenPos(low);
-        ImGui::InvisibleButton(kPrayers[i].name, ImVec2(high.x - low.x, high.y - low.y));
+        const bool tapped = ImGui::InvisibleButton(kPrayers[i].name, ImVec2(high.x - low.x, high.y - low.y));
         bool hovered = ImGui::IsItemHovered();
-        if (is_current || hovered) list->AddRectFilled(low, high, !is_current ? kHover : in_kerahat ? kKerahatCell : kCurrent, 8);
+        if (is_current || hovered || i == open) list->AddRectFilled(low, high, !is_current ? kHover : in_kerahat ? kKerahatCell : kCurrent, 8);
         float x = (low.x + high.x) / 2;
         double time = times.*kPrayers[i].time;
         const ImU32 name_color = !is_current ? kDim : in_kerahat ? kKerahat : kAccent;
         const ImU32 time_color = !is_current && !is_next && time <= selected_time ? kDim : kText;  // geçenler sönük
         std::string status = is_current ? kerahat : "";
-        const ImU32 status_color = is_current ? kKerahat : kAccent;
+        ImU32 status_color = is_current ? kKerahat : kAccent;
         if (is_next && std::isfinite(next_time)) {
             status = duration_text(next_time - selected_time);
             if (text_width(fonts.small, status + " kaldı") < high.x - low.x) status += " kaldı";
         }
-        if (layout.broad()) {  // sıradakine kalan süre üstte iri yazılıdır
-            const bool big = layout.cell >= 100;
-            ImFont *const clock = big ? fonts.clock : layout.cell >= 58 ? fonts.huge : fonts.title, *const name = big ? fonts.name : fonts.large;
-            const float thick = big ? 6 : 4, left = low.x + layout.inset, right = high.x - layout.inset;
-            const float y = (low.y + high.y - clock->FontSize - thick - 8) / 2, middle = y + clock->FontSize / 2;
+        const char* const warning = i == open && alarms.any() && alarm_warning ? alarm_warning() : nullptr;
+        if (warning) status = warning, status_color = kKerahat;
+        const RowTimes row = row_times(i);
+        const bool known = row.end > row.start;
+        std::optional<Alarm> under;  // farenin altındaki lale
+        if (layout.broad() || rows_only || alone) {
+            const float inset = layout.broad() ? layout.inset : 14, left = low.x + inset, right = high.x - inset, height = high.y - low.y;
+            const float content = row_clock->FontSize + under_clock + thick;
+            // Lalenin yeri hep ayrılır; alarm kurulunca saatler yerinden oynamaz.
+            const float mark = big && height - content >= 36 ? kClosedMark : kSmallMark;
+            const float below = i == open ? kOpenBelow : (mark == kSmallMark ? 2 : 3) + mark * kLaleRatio + (big ? 3 : 0);
+            const float y = low.y + (i == open ? (height - content - below) / 2 : std::min((height - content) / 2, height - content - below)), middle = y + row_clock->FontSize / 2;
+            ImFont *const name = !layout.broad() ? fonts.body : big ? fonts.name : fonts.large, *const note = big ? fonts.note : layout.broad() ? fonts.body : fonts.small;
             text(list, name, ImVec2(left, middle - name->FontSize / 2), name_color, kPrayers[i].name);
-            if (ImFont* const font = big ? fonts.note : fonts.body; is_current) text(list, font, ImVec2(x, middle - font->FontSize / 2), status_color, status, 0.5f);
-            text(list, clock, ImVec2(right, y), time_color, clock_text(time), 1);
-            bar(i, ImVec2(left, y + clock->FontSize + 8), right - left, thick);
-        } else if (rows_only) {
-            const float y = (low.y + high.y) / 2 - 3;  // altında çubuk var
-            text(list, fonts.body, ImVec2(low.x + 14, y - fonts.body->FontSize / 2), name_color, kPrayers[i].name);
-            text(list, fonts.small, ImVec2(x, y - fonts.small->FontSize / 2), status_color, status, 0.5f);
-            bar(i, ImVec2(low.x + 14, high.y - 5), high.x - low.x - 28);
-            text(list, fonts.large, ImVec2(high.x - 14, y - fonts.large->FontSize / 2), time_color, clock_text(time), 1);
+            // Geniş pencerede sıradakine kalan süre üstte iri yazılıdır.
+            if (!layout.broad() || is_current || warning) {  // ortada; dar sütunda ad ile saatin arasına sığdığı kadar
+                const float from = left + text_width(name, kPrayers[i].name) + 8, to = right - text_width(row_clock, clock_text(time)) - 8;
+                ImFont* const font = fitting({note, fonts.small}, status, to - from);
+                if (!warning && text_width(font, status) > to - from) status.erase(0, status.find(' ') + 1);
+                status = fit(font, status, to - from);
+                const float half = text_width(font, status) / 2;
+                text(list, font, ImVec2(std::clamp(x, from + half, std::max(from + half, to - half)), middle - font->FontSize / 2), status_color, status, 0.5f);
+            }
+            text(list, row_clock, ImVec2(right, y), time_color, clock_text(time), 1);
+            const float line = y + row_clock->FontSize + under_clock;
+            if (i == open && known) {
+                show_open_marks(list, row, left, right, line, thick, [&](float from) { bar(i, ImVec2(from, line), right - from, thick); });
+            } else {
+                bar(i, ImVec2(left, line), right - left, thick);
+                if (known) under = show_marks(list, row, left, right, line + thick, mark);
+            }
         } else {
-            // Ad, saat, çubuk ve kalan süre 78 birime göre aralıklıdır; basık şeritte sıkışır, uzun hücrede ortalanır.
-            const float height = high.y - low.y, tight = std::min(1.0f, height / 78), y = low.y + std::max(0.0f, (height - 78) / 2);
+            // Ad, saat, çubuk, lale ve kalan süre 88 birime göre aralıklıdır; basık şeritte sıkışır, uzun hücrede ortalanır.
+            const float height = high.y - low.y, tight = std::min(1.0f, height / 88), y = low.y + std::max(0.0f, (height - 88) / 2);
             ImFont* font = fitting({fonts.large, fonts.body}, clock_text(time), high.x - low.x);
             text(list, fonts.small, ImVec2(x, y + 2 * tight), name_color, kPrayers[i].name, 0.5f);
             text(list, font, ImVec2(x, y + 19 * tight + (fonts.large->FontSize - font->FontSize) / 2), time_color, clock_text(time), 0.5f);
-            const float length = std::min(high.x - low.x - 16, 150.0f);
-            bar(i, ImVec2(x - length / 2, y + 51 * tight), length);
-            text(list, fonts.small, ImVec2(x, y + 59 * tight), status_color, status, 0.5f);
+            const float length = std::min(high.x - low.x - 16, 150.0f), line = y + 51 * tight;
+            bar(i, ImVec2(x - length / 2, line), length);
+            if (known) show_marks(list, row, x - length / 2, x + length / 2, line + 4, kSmallMark);
+            text(list, fonts.small, ImVec2(x, y + 69 * tight), status_color, status, 0.5f);
         }
-        if (hovered) {
+        if (tapped && i != open && known && (mode == Mode::Sky || layout.broad())) {
+            editor.prayer = under ? under->prayer : i, editor.chosen = under ? int(under->edge) : -1;
+            editor.touched = ImGui::GetTime(), editor.pressed = -1, editor.dragging = false;
+        }
+        if (under) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        // Lalelerle uğraşırken bilgi kutusu çıkmaz.
+        if (hovered && !(i == open && (editor.chosen >= 0 || tooltip_open))) {
             const bool estimated = (i == 0 && times.imsak_estimated) || (i == 5 && times.yatsi_estimated);
             const bool chosen = i == 3 ? method.asr != Asr::Evvel  // Diyanet takvimindeki saat değil
                                        : estimated && method.high_latitude != HighLatitude::Diyanet;
@@ -1102,7 +1424,7 @@ void show_remaining(ImDrawList* list, ImVec2 corner) {
     const Turn turn = turn_at(*day.diyanet, day.yesterday, day.tomorrow, selected_time);
     if (!std::isfinite(turn.next_time)) return;
     const char* const names[] = {"İmsaka", "Güneşe", "Öğleye", "İkindiye", "Akşama", "Yatsıya"};
-    ImFont *const line = layout.roomy ? fonts.medium : fonts.body, *const number = layout.roomy ? fonts.number : fonts.clock;
+    ImFont *const line = layout.roomy ? fonts.medium : fonts.body, *const number = layout.number;
     ImFont* const unit = layout.roomy ? fonts.headline : fonts.large;
     text(list, line, corner, kDim, std::string(names[turn.next % 6]) + " kalan");
     const int minutes = whole_minutes(turn.next_time - selected_time);
@@ -1120,11 +1442,6 @@ void show_remaining(ImDrawList* list, ImVec2 corner) {
 std::string coordinate_text() {
     return format("%.4f° %c  %.4f° %c", std::fabs(spot.location.latitude), spot.location.latitude < 0 ? 'G' : 'K',
                   std::fabs(spot.location.longitude), spot.location.longitude < 0 ? 'B' : 'D');
-}
-
-// Uzun metni panele sığdırır.
-std::string fit(ImFont* font, const std::string& value, float width) {
-    return shorten(value, width, [font](const std::string& text) { return text_width(font, text); });
 }
 
 std::string elevation_text() { return format("%s%ld m", spot.exact_elevation ? "" : "≈", std::lround(spot.location.elevation)); }
@@ -1206,8 +1523,8 @@ void draw_info(ImDrawList* list, ImVec2 center, ImU32 color, bool on) {
 // Mercek: tutulmanın seçili yerden görünüşü ve beş aşaması. Tutulma sürerken seçili anı, öbür zaman en büyük anı gösterir.
 void show_eclipse_view(ImDrawList* list, const Eclipse& e, ImVec2 low, ImVec2 size) {
     const float unit = std::min(size.y / kViewHeight, size.x / kViewWidth), radius = 47 * unit, height = kViewHeight * unit;
-    ImFont *const head = layout.roomy ? fonts.medium : fonts.body, *const line = layout.roomy ? fonts.note : unit > 1.2f ? fonts.body : fonts.small;
-    ImFont* const small = layout.roomy ? fonts.note : fonts.small;
+    ImFont *const head = layout.roomy_cards ? fonts.medium : fonts.body, *const line = layout.roomy_cards ? fonts.note : unit > 1.2f ? fonts.body : fonts.small;
+    ImFont* const small = layout.roomy_cards ? fonts.note : fonts.small;
     const ImU32 color = eclipse_color(e);
     const EclipseView* const current = view_from_here(e);
     const EclipseView view = current ? *current : day.eclipse_steps[2].view;
@@ -1252,7 +1569,7 @@ void show_eclipse_view(ImDrawList* list, const Eclipse& e, ImVec2 low, ImVec2 si
 
 // Tutulma günü, tutulan cismin kartı. Buradan görünüyorsa basılınca merceği açar.
 void show_eclipse_card(ImDrawList* list, const Eclipse& e, ImVec2 low, ImVec2 high, float pad, float above, float first, float step) {
-    ImFont *const head = layout.roomy ? fonts.medium : fonts.body, *const line = layout.roomy ? fonts.note : fonts.small;
+    ImFont *const head = layout.roomy_cards ? fonts.medium : fonts.body, *const line = layout.roomy_cards ? fonts.note : fonts.small;
     const float left = low.x + pad, right = high.x - pad, y = low.y + above, room = right - left;
     bool hovered = false;
     if (e.visible && tap_area("tutulma", low, ImVec2(high.x - low.x, high.y - low.y), hovered)) eclipse_open = !eclipse_open, forget_touch();
@@ -1262,7 +1579,7 @@ void show_eclipse_card(ImDrawList* list, const Eclipse& e, ImVec2 low, ImVec2 hi
     if (now.eclipse) draw_eclipse_icon(list, icon, 8.5f, e.solar, here ? *here : now.eclipse->center);
     else draw_body(list, icon, e.solar ? 6.5f : 8.5f, e.solar);
     std::string value = here ? eclipse_status(e) : "", title = eclipse_title(e);
-    const float info = e.visible ? 24 : 0, indent = layout.roomy ? 28 : 24;
+    const float info = e.visible ? 24 : 0, indent = layout.roomy_cards ? 28 : 24;
     auto fits = [&] { return indent + text_width(head, title) + info + 6 + text_width(head, value) <= room; };
     if (!fits() && here) value = here->covered >= 1 ? "tam" : covered_text(here->covered);
     if (!fits()) title = "Tutulma";
@@ -1286,14 +1603,14 @@ void show_eclipse_card(ImDrawList* list, const Eclipse& e, ImVec2 low, ImVec2 hi
 // Dikey ekranda ve büyük pencerede haritadaki cisimlerin ayrıntısı
 void show_cards(ImDrawList* list, ImVec2 corner, float width) {
     const float card = width / 2;
-    ImFont *const head = layout.roomy ? fonts.medium : fonts.body, *const line = layout.roomy ? fonts.note : fonts.small;
-    const float pad = layout.roomy ? 28 : 12, step = layout.roomy ? 36 : 21, first = layout.roomy ? 50 : 29, above = layout.roomy ? 24 : 9;
+    ImFont *const head = layout.roomy_cards ? fonts.medium : fonts.body, *const line = layout.roomy_cards ? fonts.note : fonts.small;
+    const float pad = layout.roomy_cards ? 28 : 12, step = layout.roomy_cards ? 36 : 21, first = layout.roomy_cards ? 50 : 29, above = layout.roomy_cards ? 24 : 9;
     const Details* details = stage.details();
     const Eclipse* const eclipse = todays_eclipse();
     const bool open = eclipse && eclipse->visible && eclipse_open;
     hairline(list, ImVec2(corner.x, corner.y), ImVec2(corner.x + width, corner.y));
     // Mercek yandaki kartın yerine açılır, dar ekranda ikisinin.
-    const float tall = std::min(layout.display.y - corner.y - 10, layout.roomy ? 226.0f : layout.cards + 6);
+    const float tall = std::min(layout.display.y - corner.y - 10, layout.roomy_cards ? 226.0f : layout.cards + 6);
     const bool narrow = card - 2 * pad < kViewWidth * std::max(1.0f, (tall - 4) / kViewHeight);
     if (open && narrow) return show_eclipse_view(list, *eclipse, ImVec2(corner.x, corner.y + 4), ImVec2(width, tall - 4));
     if (open) show_eclipse_view(list, *eclipse, ImVec2(corner.x + (eclipse->solar ? card + pad : pad), corner.y + 4), ImVec2(card - 2 * pad, tall - 4));
@@ -1402,9 +1719,9 @@ void settings_button(ImDrawList* list, ImVec2 low, ImVec2 size, const std::strin
         draw_sliders(list, ImVec2(low.x + 19, middle), lit ? kAccent : kDim);
         text(list, fonts.small, ImVec2(low.x + 37, middle - fonts.small->FontSize / 2), lit ? kAccent : kDim, label);
     }
-    // Geniş ekranda panelin üstünde solda, küçük ekranda ortada.
-    const bool wide = layout.wide();
-    ImGui::SetNextWindowPos(layout.broad() ? ImVec2(layout.edge, low.y - 8) : wide ? ImVec2(kMargin, layout.panel - 8) : ImVec2(layout.display.x / 2, layout.display.y / 2), 0, wide ? ImVec2(0, 1) : ImVec2(0.5f, 0.5f));
+    // Geniş ekranda satırın üstünde, küçük ekranda ortada.
+    const bool broad = layout.broad();
+    ImGui::SetNextWindowPos(broad ? ImVec2(layout.edge, low.y - 8) : ImVec2(layout.display.x / 2, layout.display.y / 2), 0, broad ? ImVec2(0, 1) : ImVec2(0.5f, 0.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
     settings_open = ImGui::BeginPopup("ayarlar");
     if (settings_open) {
@@ -1461,13 +1778,6 @@ void show_strip(MapView& map) {
     if (layout.shape == Layout::Shape::Short) {
         show_timeline(list, ImVec2(kMargin + 4, top + 40), display.x - 2 * kMargin - 8);
         show_prayers(list, ImVec2(kMargin, top + 60), display.x - 2 * kMargin);
-    } else if (layout.wide()) {
-        show_place(list, map, ImVec2(14, top + 12), ImVec2(kPlaceWidth - 30, 86));
-        show_method(list, ImVec2(14, top + 104));
-        hairline(list, ImVec2(kPlaceWidth, top + 28), ImVec2(kPlaceWidth, display.y - 28));
-        const float left = kPlaceWidth + 28, width = display.x - left - 28;
-        show_timeline(list, ImVec2(left, top + 44), width);
-        show_prayers(list, ImVec2(left, top + 68), width);
     } else {
         const float width = display.x - 2 * kMargin;
         show_place(list, map, ImVec2(kMargin - 6, top + 6), ImVec2(width + 12, kPlaceHeight - 14));
@@ -1477,7 +1787,7 @@ void show_strip(MapView& map) {
             next += kTimelineHeight;
         }
         show_prayers(list, ImVec2(kMargin, next), width);
-        next += layout.cell * 6 / layout.columns;
+        next += layout.cell * 6 / layout.columns + list_growth;
         if (layout.cards > 0) show_cards(list, ImVec2(kMargin, next + 4), width);
     }
     ImGui::End();
@@ -1556,7 +1866,7 @@ void show_zoom(MapView& map) {
 }
 
 void show_search(const Places& places, const World& world, MapView& map) {
-    const float margin = layout.wide() ? 18 : kMargin, width = layout.tall() ? layout.display.x - 2 * margin : layout.display.x * 0.56f - 2 * margin;
+    const float margin = layout.broad() ? 18 : kMargin, width = (layout.shape == Layout::Shape::Short ? layout.display.x * 0.56f : layout.map_width()) - 2 * margin;
     const std::size_t limit = std::size_t(std::clamp((layout.panel - layout.map_low.y - margin - 70) / 50, 1.0f, 7.0f));
     if (found.size() > limit) found.resize(limit);
     begin_panel("arama", ImVec2(layout.map_low.x + margin, layout.map_low.y + margin), ImVec2(std::min(430.0f, width), found.empty() ? 52 : 60 + found.size() * 50.0f));
@@ -1576,7 +1886,7 @@ void show_search(const Places& places, const World& world, MapView& map) {
     ImGui::PushStyleColor(ImGuiCol_FrameBg, 0);
     ImGui::SetCursorPos(ImVec2(40, 0));
     ImGui::SetNextItemWidth(size.x - 92);
-    if (search_opened && layout.wide()) ImGui::SetKeyboardFocusHere();  // telefonda klavye haritayı kapatmasın
+    if (search_opened && layout.broad() && !touching()) ImGui::SetKeyboardFocusHere();  // telefonda klavye haritayı kapatmasın
     search_opened = false;
     if (query_replaced) {  // kutu etkinken kendi kopyasını tutar
         if (ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetID("##ara"))) state->ReloadUserBufAndMoveToEnd();
@@ -1625,6 +1935,7 @@ void round_corners(ImDrawList* list, ImVec2 low, ImVec2 high, float radius) {
 void render(const Places& places, const World& world, MapView& map, Worker& worker) {
     const ImVec2 display = ImGui::GetIO().DisplaySize;
     arrange(display);
+    if (mode == Mode::Select && !layout.broad()) editor.prayer = editor.chosen = -1;  // yer seçilirken alarm kurulmaz
     // Tıklanınca panellerin önüne geçmemeli.
     const ImVec2 low = layout.map_low, high = layout.map_high;
     if (layout.broad()) {
@@ -1663,13 +1974,13 @@ void render(const Places& places, const World& world, MapView& map, Worker& work
     const Mode shown = mode;  // düğme kipi değiştirirse yerleşim bir sonraki karede değişir
     if (shown == Mode::Sky || layout.broad()) show_header();
     if (shown == Mode::Sky) show_periods_button(), show_eclipse_button();
-    if (shown == Mode::Sky && !layout.wide()) show_settings_corner();
+    if (shown == Mode::Sky && !layout.broad()) show_settings_corner();
     if (layout.broad()) show_column(map);
     else if (!layout.typing) show_strip(map);
     if (!layout.typing && layout.shape == Layout::Shape::Short) show_place_corner(map);
     if (shown == Mode::Select) {
         show_search(places, world, map);
-        if (!layout.typing && !layout.wide() && found.empty()) show_zoom(map);  // sonuç listesini örtmesin
+        if (!layout.typing && (!layout.broad() || touching()) && found.empty()) show_zoom(map);  // sonuç listesini örtmesin
     }
     close_popup = false;
 }
@@ -1693,6 +2004,8 @@ void load_fonts(const std::string& path, float density, bool large) {
     fonts.large = load(27, all);
     fonts.title = load(34, turkish);
     fonts.huge = load(40, turkish);
+    fonts.mark = load(13, digits);
+    fonts.chosen_mark = load(15, digits);
     fonts.note = fonts.medium = fonts.name = fonts.headline = fonts.clock = fonts.number = nullptr;
     if (!large) return;
     fonts.note = load(22, all);
@@ -1732,6 +2045,8 @@ struct App::Data {
 
 App::App(Host host) : host_(std::move(host)) {
     settings_folder = host_.settings;
+    alarms_changed = host_.alarms_changed, alarm_warning = host_.alarm_warning;
+    alarms = load_alarms(settings_folder);
     set_style();
     load_fonts(host_.font, host_.density, host_.large_type);
     loading_ = worker_.start([this] {
@@ -1745,7 +2060,7 @@ App::App(Host host) : host_(std::move(host)) {
 
 App::~App() {  // Android aynı süreçte yeniden başlatabilir
     mode = Mode::Sky, live = true, show_periods = false, calendar_open = settings_open = close_popup = eclipse_open = false;
-    clear_search(), search_opened = false, first_run = false;
+    clear_search(), search_opened = false, first_run = false, editor = {};
     stage.forget();
 }
 
@@ -1802,6 +2117,7 @@ void App::stop_typing() { ImGui::ClearActiveID(); }
 
 bool App::back() {
     if (calendar_open || settings_open) return close_popup = true;
+    if (editor.prayer >= 0) return editor.prayer = -1, true;
     if (ready_ && mode == Mode::Sky && eclipse_open) return eclipse_open = false, true;
     if (!ready_ || mode != Mode::Select) return false;
     toggle_mode(data_->map);
@@ -1811,6 +2127,11 @@ bool App::back() {
 double App::wait() {
     if (!ready_) return 0.05;
     // Boştayken yalnız saniye değişince çizilir.
+    if (editor.chosen >= 0 && busy_ <= 0) {  // seçim kendiliğinden kalkar
+        const double left = editor.touched + kChosenTime - ImGui::GetTime();
+        if (left <= 0) return 0;
+        if (left < 1) return left + 0.005;
+    }
     if (busy_ <= 0 && !data_->map.moving() && !data_->map.painting() && !stage.calculating()) {
         if (stage.detailing()) return 0.1;  // gelince görünsün
         if (ImGui::GetIO().WantTextInput) return 0.25;  // yazı imleci yanıp söner
