@@ -56,7 +56,7 @@ Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float cross, 
             const AlarmMark& mark = marks[std::size_t(i)];
             const bool joined = i == chosen && side != 0;
             const float extra = joined ? gap + cross : 0;
-            boxes.push_back({mark.at - mark.width / 2 - std::max(0.0f, -mark.label) - (side < 0 ? extra : 0), mark.width + std::fabs(mark.label) + extra, i == chosen ? 1000.0f : 1.0f});
+            boxes.push_back({mark.at - mark.width / 2 - (side < 0 ? extra : 0), mark.width + extra, i == chosen ? 1000.0f : 1.0f});
         }
         const std::vector<float> lefts = line_up(boxes, low, high, gap);
         Marks placed;
@@ -64,8 +64,8 @@ Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float cross, 
         for (std::size_t k = 0; k < order.size(); ++k) {
             const AlarmMark& mark = marks[std::size_t(order[k])];
             const bool joined = order[k] == chosen && side != 0;
-            placed.centers[std::size_t(order[k])] = lefts[k] + std::max(0.0f, -mark.label) + mark.width / 2 + (joined && side < 0 ? cross + gap : 0);
-            if (joined) placed.cross = side > 0 ? lefts[k] + mark.width + std::fabs(mark.label) + gap + cross / 2 : lefts[k] + cross / 2;
+            placed.centers[std::size_t(order[k])] = lefts[k] + mark.width / 2 + (joined && side < 0 ? cross + gap : 0);
+            if (joined) placed.cross = side > 0 ? lefts[k] + mark.width + gap + cross / 2 : lefts[k] + cross / 2;
         }
         return placed;
     };

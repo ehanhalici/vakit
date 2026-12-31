@@ -7,25 +7,14 @@
 
 namespace {
 
-// Yazının kapladığı yer, ui/app.cpp label_room gibi: bir saatten kısası açık satırda lalenin içindedir.
-float label_of(float at, float width, int minutes, float high) {
-    if (minutes < 0 || (minutes < 60 && width >= kClosedMark)) return 0;
-    const float room = (minutes % 60 == 0 || minutes < 60 ? 36.0f : 62.0f) * (width >= kChosenMark || width < kClosedMark ? 1.15f : 1.0f);
-    return at + width / 2 + room > high ? -room : room;
-}
-
 void check_placed(const std::vector<AlarmMark>& marks, int chosen, float cross, float low, float high, const char* what) {
     const Marks placed = place_marks(marks, chosen, cross, low, high, kMarkGap);
-    auto box = [](const AlarmMark& mark, float at) {
-        return std::pair(at - mark.width / 2 - std::max(0.0f, -mark.label), at + mark.width / 2 + std::max(0.0f, mark.label));
-    };
     std::vector<std::pair<float, float>> boxes;
-    for (std::size_t i = 0; i < marks.size(); ++i) boxes.push_back(box(marks[i], placed.centers[i]));
+    for (std::size_t i = 0; i < marks.size(); ++i) boxes.push_back({placed.centers[i] - marks[i].width / 2, placed.centers[i] + marks[i].width / 2});
     if (chosen >= 0 && cross > 0) {
         boxes.push_back({placed.cross - cross / 2, placed.cross + cross / 2});
-        const auto [left, right] = box(marks[std::size_t(chosen)], placed.centers[std::size_t(chosen)]);
-        const float away = std::max(left - placed.cross, placed.cross - right);
-        check(std::fabs(away - (cross / 2 + kMarkGap)) < 0.02f, "%s: düğme lalenin yanında değil (%.1f)", what, away);
+        const float away = std::fabs(placed.cross - placed.centers[std::size_t(chosen)]);
+        check(std::fabs(away - (cross / 2 + kMarkGap + marks[std::size_t(chosen)].width / 2)) < 0.02f, "%s: düğme lalenin yanında değil (%.1f)", what, away);
     }
     std::sort(boxes.begin(), boxes.end());
     for (std::size_t i = 0; i < boxes.size(); ++i) {
@@ -35,12 +24,8 @@ void check_placed(const std::vector<AlarmMark>& marks, int chosen, float cross, 
     // Yer varken hiçbir lale kaymaz.
     bool free = true;
     for (std::size_t i = 0; i < marks.size(); ++i) {
-        const auto [left, right] = box(marks[i], marks[i].at);
-        free &= left >= low && right <= high;
-        for (std::size_t j = 0; j < i; ++j) {
-            const auto [from, to] = box(marks[j], marks[j].at);
-            free &= left >= to + kMarkGap || from >= right + kMarkGap;
-        }
+        free &= marks[i].at - marks[i].width / 2 >= low && marks[i].at + marks[i].width / 2 <= high;
+        for (std::size_t j = 0; j < i; ++j) free &= std::fabs(marks[i].at - marks[j].at) >= (marks[i].width + marks[j].width) / 2 + kMarkGap;
     }
     if (free && (chosen < 0 || cross <= 0)) {
         for (std::size_t i = 0; i < marks.size(); ++i) check(std::fabs(placed.centers[i] - marks[i].at) < 0.02f, "%s: boşken kaydı", what);
@@ -50,7 +35,6 @@ void check_placed(const std::vector<AlarmMark>& marks, int chosen, float cross, 
 // Açık satır: giriş, kerahat ve çıkış; her biri boş (-1) ya da 5 dakikalık bütün adımlarda, biri seçili veya hiçbiri.
 void test_open(float width, int limit) {
     const float lead = lead_width(width, limit);
-    const float high = width + kMarkOverhang;
     for (const float length : {40.0f, 87.0f, 141.0f, 289.0f, 693.0f}) {         // vaktin süresi, dakika
         for (const float kerahat : {-1.0f, 0.0f, 0.5f, 0.688f, 0.965f}) {       // başı, çubuğun payı; -1 yok
             if (limit > 60 && kerahat >= 0) continue;  // imsakın kerahati yoktur
@@ -66,9 +50,7 @@ void test_open(float width, int limit) {
                             std::vector<AlarmMark> marks = {{enter_at, kOpenMark}, {exit_at, kOpenMark}};
                             if (kerahat >= 0) marks.push_back({start_at, kOpenMark});
                             if (chosen >= 0) marks[std::size_t(chosen)].width = kChosenMark;
-                            const int minutes[] = {enter, exit, start};
-                            for (std::size_t i = 0; i < marks.size(); ++i) marks[i].label = label_of(marks[i].at, marks[i].width, minutes[i], high);
-                            for (const float cross : {0.0f, kCross}) check_placed(marks, chosen, cross, -kMarkOverhang, high, "açık satır");
+                            for (const float cross : {0.0f, kCross}) check_placed(marks, chosen, cross, -kMarkOverhang, width + kMarkOverhang, "açık satır");
                         }
                     }
                 }
@@ -77,21 +59,17 @@ void test_open(float width, int limit) {
     }
 }
 
-// Kapalı satır: yalnız kendi alarmları, en çok üç lale; yer bundan fazlasına da yeter.
-void test_closed(float width, float mark) {
-    for (int a = 0; a <= 20; ++a) for (int b = a; b <= 20; ++b) for (int c = b; c <= 20; ++c) for (int d = c; d <= 20; d += 3) {
-        const float step = width / 20;
-        for (const std::vector<AlarmMark>& marks : {std::vector<AlarmMark>{{step * float(a), mark}, {step * float(b), mark}},
-                                               {{step * float(d), mark}, {step * float(c), mark}, {step * float(b), mark}, {step * float(a), mark}, {0, mark}}}) {
-            check_placed(marks, -1, 0, -mark / 2, width + mark / 2, "kapalı satır");
+// Kapalı satır: en çok üç lale; dar hücrede ui/app.cpp show_marks gibi küçülürler ama "4:05" okunacak kadar kalırlar.
+void test_closed(float width, float mark, float overhang) {
+    for (int count = 1; count <= 3; ++count) {
+        const float beyond = std::min(overhang, mark / 2), wide = std::min(mark, (width + 2 * beyond - kMarkGap * float(count - 1)) / float(count));
+        check(wide >= 26, "%.0f dp hücrede %d lale: %.1f dp", width, count, wide);
+        for (int a = 0; a <= 20; ++a) for (int b = 0; b <= 20; ++b) for (int c = 0; c <= 20; ++c) {
+            const float step = width / 20;
+            std::vector<AlarmMark> marks = {{step * float(a), wide}, {step * float(b), wide}, {step * float(c), wide}};
+            marks.resize(std::size_t(count));
+            check_placed(marks, -1, 0, -beyond, width + beyond, "kapalı satır");
         }
-        std::vector<AlarmMark> labelled = {{kClosedLead / 2, mark}, {step * float(c), mark}, {step * float(b), mark}};
-        const int minutes[] = {a * 15, d * 5, a * 5};
-        for (std::size_t i = 0; i < 3; ++i) labelled[i].label = label_of(labelled[i].at, mark, minutes[i], width);
-        float needed = -kMarkGap;
-        for (const AlarmMark& one : labelled) needed += one.width + std::fabs(one.label) + kMarkGap;
-        if (needed > width + mark) continue;  // ui/app.cpp show_marks: sığmıyorsa süre yazmaz
-        check_placed(labelled, -1, 0, -mark / 2, width + mark / 2, "süreli kapalı satır");
     }
 }
 
@@ -102,7 +80,7 @@ int main() {
     for (float width = 264; width < 420; width += 7) widths.push_back(width);
     for (float width = 420; width <= 2560; width *= 1.13f) widths.push_back(width);
     parallel_for(widths.size(), [&](std::size_t i) { test_open(widths[i], 60), test_open(widths[i], 300); });
-    for (const float width : {52.0f, 76.0f, 98.0f, 150.0f, 264.0f, 724.0f}) test_closed(width, kSmallMark);
-    for (const float width : {350.0f, 410.0f, 724.0f}) test_closed(width, kClosedMark);
+    for (const float width : {76.0f, 90.0f, 98.0f, 150.0f}) test_closed(width, kClosedMark, kCellOverhang);
+    for (const float width : {264.0f, 332.0f, 724.0f}) for (const float mark : {kClosedMark, 36.0f}) test_closed(width, mark, kMarkOverhang);
     return report("test_marks");
 }

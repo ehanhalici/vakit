@@ -4,11 +4,11 @@
 #include <algorithm>
 #include <vector>
 
-// Lalelerin ve düğmenin genişliği, dp. Lalenin boyu genişliğinin kLaleRatio katıdır.
-constexpr float kSmallMark = 8, kClosedMark = 21, kOpenMark = 24, kChosenMark = 28, kCross = 22;
-constexpr float kLaleRatio = 1.256f;
+// Lalelerin ve düğmenin genişliği, dp. Lalenin boyu genişliğinin kLaleRatio katıdır; içine "4:05" sığsın diye yayvandır.
+constexpr float kClosedMark = 32, kOpenMark = 32, kChosenMark = 36, kCross = 22;
+constexpr float kLaleRatio = 1.0f;
 constexpr float kClosedLead = 24;  // kapalı satırda, girişin alarmı için çubuğun solundaki noktalı yer; süresi ne olursa olsun
-constexpr float kMarkGap = 4, kMarkOverhang = 14;  // aralarındaki en az boşluk; çubuğun ucundan taşabilecekleri pay
+constexpr float kMarkGap = 4, kMarkOverhang = 14, kCellOverhang = 9;  // aralarındaki en az boşluk; çubuğun ucundan taşabilecekleri pay, listede ve yan yana hücrelerde
 
 // Açık satırda girişine alarm kurulan vaktin çubuğunun solunda, vakitten önceki `limit` dakikaya ayrılan yer; uzun süreninki iki kat geniştir
 inline float lead_width(float width, int limit) { return std::min(width / 4, 180.0f) * (limit > 60 ? 2.0f : 1.0f); }
@@ -16,7 +16,6 @@ inline float lead_width(float width, int limit) { return std::min(width / 4, 180
 struct AlarmMark {
     float at;     // alarmın çubuktaki yeri; ince çizgi hep burada kalır
     float width;  // lalenin genişliği
-    float label = 0;  // yanındaki yazıya ayrılan yer; eksiyse solunda, artıysa sağında
 };
 
 struct Marks {

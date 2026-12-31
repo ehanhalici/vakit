@@ -18,7 +18,7 @@ Yerleşim pencereye uyar: bilgisayarda vakitler solda bir listede, dünya sağda
 
 ### Alarm
 
-Vaktin girişine, çıkışına ve kerahate belirlenen süre kala kısa bir sesle haber verir. Vakte basınca satırı açılır, çubuğun ucundaki boş laleye basınca alarm eklenir. Lalenin içindeki sayı kaç dakika kala çalacağıdır; 0, tam o andır. Bir saat ve üstü lalenin yanında "1 sa 30 dk" gibi yazar. Alarm imsaktan en çok 5 saat, öbür vakitlerin girişinden 1 saat, çıkıştan ve kerahatten 1,5 saat önceye kurulur. Girişin alarmı çubuğun solundaki noktalı yerde durur: burası satır açıkken sürüklenecek kadar geniştir, kapanınca küçülür ve süre yanında yazar. Laleye basınca seçilir: sürüklenerek süresi değiştirilir, yanında çıkan × ile kaldırılır. Alarmlar her gün yinelenir.
+Vaktin girişine, çıkışına ve kerahate belirlenen süre kala kısa bir sesle haber verir. Vakte basınca satırı açılır, çubuğun ucundaki boş laleye basınca alarm eklenir. Lalenin içinde ne kadar kala çalacağı yazar: 25, yirmi beş dakika; 4:05, dört saat beş dakikadır; 0, tam o andır. Alarm imsaktan en çok 5 saat, öbür vakitlerin girişinden 1 saat, çıkıştan ve kerahatten 1,5 saat önceye kurulur. Girişin alarmı çubuğun solundaki noktalı yerde durur: burası satır açıkken sürüklenecek kadar geniştir, kapanınca küçülür. Laleye basınca seçilir: sürüklenerek süresi değiştirilir, yanında çıkan × ile kaldırılır. Alarmlar her gün yinelenir.
 
 ![Öğlenin çıkmasına 20 dakika kala kurulu alarm](example-alarm.png)
 
