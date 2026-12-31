@@ -7,14 +7,16 @@
 // Lalelerin ve düğmenin genişliği, dp. Lalenin boyu genişliğinin kLaleRatio katıdır.
 constexpr float kSmallMark = 8, kClosedMark = 21, kOpenMark = 24, kChosenMark = 28, kCross = 22;
 constexpr float kLaleRatio = 1.256f;
+constexpr float kClosedLead = 24;  // kapalı satırda, girişin alarmı için çubuğun solundaki noktalı yer; süresi ne olursa olsun
 constexpr float kMarkGap = 4, kMarkOverhang = 14;  // aralarındaki en az boşluk; çubuğun ucundan taşabilecekleri pay
 
-// Açık satırda çubuğun solunda, vakitten önceki 60 dakikaya ayrılan yer
-inline float lead_width(float width) { return std::clamp(width / 4, 60.0f, 180.0f); }
+// Açık satırda girişine alarm kurulan vaktin çubuğunun solunda, vakitten önceki `limit` dakikaya ayrılan yer; uzun süreninki iki kat geniştir
+inline float lead_width(float width, int limit) { return std::min(width / 4, 180.0f) * (limit > 60 ? 2.0f : 1.0f); }
 
 struct AlarmMark {
     float at;     // alarmın çubuktaki yeri; ince çizgi hep burada kalır
     float width;  // lalenin genişliği
+    float label = 0;  // yanındaki yazıya ayrılan yer; eksiyse solunda, artıysa sağında
 };
 
 struct Marks {

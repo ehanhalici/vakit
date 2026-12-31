@@ -20,6 +20,8 @@ struct AlarmSpan {
 // O an o gün yoksa (kutupta kerahat, tanımsız komşu gün) boş. `tomorrow` yalnız yatsının çıkışı içindir.
 std::optional<AlarmSpan> alarm_span(const PrayerTimes& day, const std::optional<PrayerTimes>& tomorrow, int prayer, AlarmEdge edge);
 
+std::string minutes_text(int minutes);  // "25 dk", "4 sa", "1 sa 30 dk"
+
 struct Ring {
     double time;
     std::string title, detail;  // "Öğlenin çıkmasına 20 dk", "İkindi 15:28 · İstanbul"

@@ -67,7 +67,7 @@ bool coloring() { return show_periods && mode == Mode::Sky; }  // vakit renkleri
 
 struct Fonts {
     ImFont *small, *body, *large, *title, *huge;
-    ImFont *mark, *chosen_mark;  // lalelerin içindeki rakamlar
+    ImFont *mark, *chosen_mark;  // lalelerin içindeki ve yanındaki süreler
     ImFont *note, *medium, *name, *headline, *clock, *number;  // yalnız Host::large_type ise; son ikisinde yalnız rakamlar vardır
 } fonts;
 
@@ -1027,11 +1027,28 @@ struct RowTimes {
 
 bool warns(int prayer, AlarmEdge edge) { return prayer == 1 || edge == AlarmEdge::Kerahat; }  // kerahatin alarmı kırmızıdır
 
-// İçi dolu lale kurulu alarmdır ve kaç dakika kala olduğunu yazar, boş lale eklenecek yerdir. `top` üst ucu.
-void draw_mark(ImDrawList* list, float x, float top, float width, ImU32 color, int minutes, bool numbered) {
+// Kaç dakika kala çalacağı lalenin içine sığıyorsa orada, bir saatten uzunsa veya lale küçükse yanında yazar.
+ImFont* mark_font(float width) { return width >= kChosenMark || width < kClosedMark ? fonts.chosen_mark : fonts.mark; }
+bool label_inside(float width, int minutes) { return width >= kClosedMark && minutes < 60; }
+constexpr float kLabelGap = 3;
+constexpr float kSmallTick = 5;  // kapalı satırda küçük lalenin çubuğa uzaklığı; yanındaki yazı çubuğa değmesin
+// Yanındaki yazıya gereken yer (AlarmMark::label); sağda [.., high] içinde yer yoksa solda, eksi
+float label_room(float at, float width, int minutes, float high) {
+    if (minutes < 0 || label_inside(width, minutes)) return 0;
+    const float room = kLabelGap + text_width(mark_font(width), minutes_text(minutes));
+    return at + width / 2 + room > high ? -room : room;
+}
+
+// İçi dolu lale kurulu alarmdır, boş lale eklenecek yerdir. `top` üst ucu, `label` yazının yanda kapladığı yer.
+void draw_mark(ImDrawList* list, float x, float top, float width, ImU32 color, int minutes, float label) {
     draw_lale(list, ImVec2(x, top), width, color, minutes >= 0);
-    if (minutes < 0 || !numbered) return;
-    ImFont* const font = width >= kChosenMark ? fonts.chosen_mark : fonts.mark;
+    if (minutes < 0) return;
+    ImFont* const font = mark_font(width);
+    if (label != 0) {
+        const float side = label > 0 ? 1.0f : -1.0f;
+        text(list, font, ImVec2(x + side * (width / 2 + kLabelGap), top + 0.5f * width * kLaleRatio - 0.54f * font->FontSize), color, minutes_text(minutes), label > 0 ? 0.0f : 1.0f);
+    }
+    if (!label_inside(width, minutes)) return;
     text(list, font, ImVec2(x, top + 0.6f * width * kLaleRatio - 0.54f * font->FontSize), kInk, std::to_string(minutes), 0.5f);
 }
 
@@ -1045,54 +1062,70 @@ void draw_tick(ImDrawList* list, float x, float top, float height, ImU32 color) 
     list->AddRectFilled(ImVec2(std::round(x) - 0.75f, top), ImVec2(std::round(x) + 0.75f, top + height), color);
 }
 
-// Seçili günde ve iki yanında çalacak alarmlar
-struct Alarm {
-    int prayer;
+// Satırda alarm kurulabilen anlar; o gün olmayan (kutupta kerahat) yoktur.
+struct AlarmPoint {
     AlarmEdge edge;
-    int minutes;
-    double time;
+    AlarmSpan span;
 };
-std::vector<Alarm> alarms_around() {
-    std::vector<Alarm> found;
-    const std::optional<PrayerTimes> days[] = {day.yesterday, day.diyanet, day.tomorrow, std::nullopt};
-    for (std::size_t i = 0; i < 3; ++i) {
-        const std::optional<PrayerTimes> times = days[i];
-        if (!times) continue;
-        for (int prayer = 0; prayer < 6; ++prayer) {
-            for (const AlarmEdge edge : kAlarmEdges) {
-                const int minutes = alarms.at(prayer, edge);
-                if (minutes < 0) continue;
-                if (const auto span = alarm_span(*times, days[i + 1], prayer, edge)) found.push_back({prayer, edge, minutes, span->at(minutes)});
-            }
-        }
+std::vector<AlarmPoint> alarm_points(const RowTimes& row, int prayer) {
+    std::vector<AlarmPoint> points;
+    for (const AlarmEdge edge : kAlarmEdges) {
+        if (const auto span = alarm_span(*row.day, *row.tomorrow, prayer, edge)) points.push_back({edge, *span});
     }
-    return found;
+    return points;
 }
 
-// Kapalı satırın çubuğuna düşen alarmlar; `mark` lalenin genişliğidir. Lalelere basılırsa alarmı döner.
-std::optional<Alarm> show_marks(ImDrawList* list, const RowTimes& row, float left, float right, float top, float mark) {
-    if (!alarms.any()) return {};
-    std::vector<Alarm> here;
-    for (const Alarm& alarm : alarms_around()) {
-        if (alarm.time < row.start || alarm.time >= row.end) continue;
-        if (alarm.prayer == editor.prayer) continue;  // açık satırda zaten görünür
-        bool same = false;  // biten ile giren vaktin alarmı aynı andaysa tek lale
-        for (const Alarm& other : here) same |= std::fabs(other.time - alarm.time) < 1 && other.minutes == alarm.minutes;
-        if (!same) here.push_back(alarm);
+// Satırın çubuğu. Girişin alarmı vakitten önceye düşer: çubuğun soluna `limit` dakika noktalı olarak eklenir, böylece
+// alarm önceki vaktin satırına karışmaz. Vaktin girdiği yerdeki çizgi çubuğun `below` altına iner.
+struct Track {
+    double start, end;
+    float bar, right, lead;  // çubuğun iki ucu ve solundaki noktalı yerin genişliği
+    int limit;               // noktalı yerin süresi, dakika
+    float at(double when) const {
+        if (when < start) return bar - lead * float((start - when) / (60 * limit));
+        return bar + (right - bar) * float(std::min(1.0, (when - start) / (end - start)));
     }
+};
+template <class Bar>
+Track draw_track(ImDrawList* list, const RowTimes& row, float left, float right, float top, float thick, float lead, int limit, float below, Bar draw_bar) {
+    const float start = std::round(left + lead);
+    draw_bar(start);
+    if (lead > 0) {
+        for (int i = 0; 6 + 7 * i < int(lead); ++i) {
+            const float x = start - 6 - 7 * float(i);
+            list->AddRectFilled(ImVec2(std::max(left, x - 3.5f), top), ImVec2(x, top + thick), (kAccent & 0x00FFFFFF) | 110u << IM_COL32_A_SHIFT);
+        }
+        list->AddRectFilled(ImVec2(start - 2, top - 4), ImVec2(start, top + thick + below), kText);
+    }
+    return {row.start, row.end, start, right, lead, limit};
+}
+
+// Kapalı satırın çubuğu ve kurulu alarmları; `mark` lalenin genişliğidir, `labelled` ise süreleri de yazar. Farenin
+// altındaki lalenin alarmını döner.
+template <class Bar>
+std::optional<AlarmEdge> show_marks(ImDrawList* list, const RowTimes& row, int prayer, float left, float right, float top, float thick, float mark, bool labelled, Bar draw_bar) {
+    // Noktalı yer burada ölçekli değildir: kısa bir parçadır, girişin alarmı hep ortasında durur.
+    const int before = alarms.at(prayer, AlarmEdge::Enter);
+    const Track track = draw_track(list, row, left, right, top, thick, before > 0 ? std::min(kClosedLead, (right - left) / 4) : 0, 2 * before, 0, draw_bar);
+    std::vector<AlarmEdge> edges;
     std::vector<AlarmMark> marks;
-    for (const Alarm& alarm : here) marks.push_back({left + (right - left) * float((alarm.time - row.start) / (row.end - row.start)), mark});
+    for (const AlarmPoint& point : alarm_points(row, prayer)) {
+        const int minutes = alarms.at(prayer, point.edge);
+        if (minutes < 0) continue;
+        const float at = track.at(point.span.at(minutes));
+        edges.push_back(point.edge), marks.push_back({at, mark, labelled ? label_room(at, mark, minutes, right) : 0});
+    }
     const Marks placed = place_marks(marks, -1, 0, left - mark / 2, right + mark / 2, kMarkGap);
     const bool numbered = mark >= kClosedMark;
-    const float tick = numbered ? 3 : 2;
-    std::optional<Alarm> under;
-    for (std::size_t i = 0; i < here.size(); ++i) {
-        const ImU32 color = mark_color(here[i].prayer, here[i].edge, false);
-        draw_tick(list, marks[i].at, top, tick, color);
-        draw_mark(list, placed.centers[i], top + tick, mark, color, here[i].minutes, numbered);
-        if (numbered && near_mouse(ImVec2(placed.centers[i], top + tick + mark * kLaleRatio / 2), mark * 0.7f)) under = here[i];
+    const float tick = numbered ? 3 : labelled ? kSmallTick : 2, under = top + thick;
+    std::optional<AlarmEdge> touched;
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        const ImU32 color = mark_color(prayer, edges[i], false);
+        draw_tick(list, marks[i].at, under, tick, color);
+        draw_mark(list, placed.centers[i], under + tick, mark, color, alarms.at(prayer, edges[i]), marks[i].label);
+        if (numbered && near_mouse(ImVec2(placed.centers[i], under + tick + mark * kLaleRatio / 2), mark * 0.7f)) touched = edges[i];
     }
-    return under;
+    return touched;
 }
 
 const char* alarm_name(int prayer, AlarmEdge edge) {
@@ -1112,36 +1145,17 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const double time = ImGui::GetTime();
 
-    // Girişin alarmı çubuğun başından önceye düşer: vakitten önceki 60 dakika noktalı olarak eklenir.
-    const float lead = alarms.at(prayer, AlarmEdge::Enter) >= 0 ? lead_width(right - left) : 0, bar_left = std::round(left + lead);
-    draw_bar(bar_left);
-    if (lead > 0) {
-        for (int i = 0; 6 + 7 * i < int(lead); ++i) {
-            const float x = bar_left - 6 - 7 * float(i);
-            list->AddRectFilled(ImVec2(std::max(left, x - 3.5f), top), ImVec2(x, top + thick), (kAccent & 0x00FFFFFF) | 110u << IM_COL32_A_SHIFT);
-        }
-        list->AddRectFilled(ImVec2(bar_left - 2, top - 4), ImVec2(bar_left, top + thick + 4), kText);
-    }
-    auto position = [&](double when) {
-        if (when < row.start) return bar_left - lead * float((row.start - when) / 3600);
-        return bar_left + (right - bar_left) * float(std::min(1.0, (when - row.start) / (row.end - row.start)));
-    };
-
-    struct Point {
-        AlarmEdge edge;
-        AlarmSpan span;
-    };
-    std::vector<Point> points;
+    const int before = alarm_limit(prayer, AlarmEdge::Enter);
+    const Track track = draw_track(list, row, left, right, top, thick, alarms.at(prayer, AlarmEdge::Enter) >= 0 ? lead_width(right - left, before) : 0, before, 4, draw_bar);
+    const std::vector<AlarmPoint> points = alarm_points(row, prayer);
     std::vector<AlarmMark> marks;
     int chosen = -1;
     if (editor.chosen >= 0 && !active && time - editor.touched > kChosenTime) editor.chosen = -1;
-    for (const AlarmEdge edge : kAlarmEdges) {
-        const auto span = alarm_span(*row.day, *row.tomorrow, prayer, edge);
-        if (!span) continue;
+    for (const auto& [edge, span] : points) {
         const int minutes = alarms.at(prayer, edge);
-        if (int(edge) == editor.chosen) chosen = int(points.size());
-        marks.push_back({position(minutes < 0 ? span->to : span->at(minutes)), int(edge) == editor.chosen ? kChosenMark : kOpenMark});
-        points.push_back({edge, *span});
+        if (int(edge) == editor.chosen) chosen = int(marks.size());
+        const float at = track.at(minutes < 0 ? span.to : span.at(minutes)), mark = int(edge) == editor.chosen ? kChosenMark : kOpenMark;
+        marks.push_back({at, mark, label_room(at, mark, minutes, right + kMarkOverhang)});
     }
     if (chosen < 0) editor.chosen = -1;  // o gün böyle bir an yok
     const Marks placed = place_marks(marks, chosen, editor.dragging ? 0 : kCross, left - kMarkOverhang, right + kMarkOverhang, kMarkGap);
@@ -1153,7 +1167,11 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
         auto closer = [&](float x, int which) {
             if (const float away = std::fabs(mouse.x - x); away < least) least = away, near = which;
         };
-        for (std::size_t i = 0; i < points.size(); ++i) closer(placed.centers[i], int(points[i].edge));
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            const float x = placed.centers[i], end = x + marks[i].label + (marks[i].label > 0 ? 1.0f : -1.0f) * marks[i].width / 2;
+            closer(x, int(points[i].edge));
+            if (marks[i].label != 0 && mouse.x > std::min(x, end) && mouse.x < std::max(x, end)) near = int(points[i].edge), least = std::min(least, kCross / 2);  // yazısına da basılabilir
+        }
         if (chosen >= 0 && !editor.dragging) closer(placed.cross, kCrossPressed);
     }
 
@@ -1163,9 +1181,9 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
     if (active && chosen >= 0 && editor.pressed == editor.chosen) {  // yalnız seçili lale sürüklenir
         if (std::fabs(mouse.x - editor.press_x) > 4) editor.dragging = true;
         if (editor.dragging) {
-            const Point& point = points[std::size_t(chosen)];
-            const float minute = point.edge == AlarmEdge::Enter ? lead / 60 : (right - bar_left) / float((row.end - row.start) / 60);
-            const int limit = std::min(alarm_limit(point.edge), int((point.span.to - point.span.from) / 60)) / 5 * 5;
+            const AlarmPoint& point = points[std::size_t(chosen)];
+            const float minute = point.edge == AlarmEdge::Enter ? track.lead / float(track.limit) : (right - track.bar) / float((row.end - row.start) / 60);
+            const int limit = std::min(alarm_limit(prayer, point.edge), int((point.span.to - point.span.from) / 60)) / 5 * 5;
             const int moved = int(std::lround((editor.press_x - mouse.x) / std::max(kLeastStep, 5 * minute))) * 5;
             alarms.at(prayer, point.edge) = std::clamp(editor.press_minutes + moved, 0, limit);
             editor.touched = time;
@@ -1203,7 +1221,7 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
         const bool bright = int(i) == chosen || (near == int(edge) && !touching());
         const ImU32 color = mark_color(prayer, edge, bright);
         if (minutes >= 0) draw_tick(list, marks[i].at, under, kOpenTick, color);
-        draw_mark(list, placed.centers[i], under + kOpenTick, marks[i].width, minutes < 0 && !bright ? kFaint : color, minutes, true);
+        draw_mark(list, placed.centers[i], under + kOpenTick, marks[i].width, minutes < 0 && !bright ? kFaint : color, minutes, marks[i].label);
     }
     if (chosen >= 0 && !editor.dragging) {
         const ImVec2 center(std::round(placed.cross), std::round(middle));
@@ -1217,7 +1235,7 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
     if (active) return;
     if (near == kCrossPressed) return tooltip("Alarmı kaldır", {});
     if (const int minutes = alarms.at(prayer, AlarmEdge(near)); near != editor.chosen) {
-        for (const Point& point : points) {
+        for (const AlarmPoint& point : points) {
             if (int(point.edge) == near) tooltip(alarm_name(prayer, point.edge), minutes < 0 ? std::vector<Row>{} : std::vector<Row>{{"Çalar", clock_text(point.span.at(minutes))}});
         }
     }
@@ -1344,13 +1362,13 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
         if (warning) status = warning, status_color = kKerahat;
         const RowTimes row = row_times(i);
         const bool known = row.end > row.start;
-        std::optional<Alarm> under;  // farenin altındaki lale
+        std::optional<AlarmEdge> under;  // farenin altındaki lale
         if (layout.broad() || rows_only || alone) {
             const float inset = layout.broad() ? layout.inset : 14, left = low.x + inset, right = high.x - inset, height = high.y - low.y;
             const float content = row_clock->FontSize + under_clock + thick;
             // Lalenin yeri hep ayrılır; alarm kurulunca saatler yerinden oynamaz.
             const float mark = big && height - content >= 36 ? kClosedMark : kSmallMark;
-            const float below = i == open ? kOpenBelow : (mark == kSmallMark ? 2 : 3) + mark * kLaleRatio + (big ? 3 : 0);
+            const float below = i == open ? kOpenBelow : (mark == kSmallMark ? kSmallTick : 3) + mark * kLaleRatio + (big ? 3 : 0);
             const float y = low.y + (i == open ? (height - content - below) / 2 : std::min((height - content) / 2, height - content - below)), middle = y + row_clock->FontSize / 2;
             ImFont *const name = !layout.broad() ? fonts.body : big ? fonts.name : fonts.large, *const note = big ? fonts.note : layout.broad() ? fonts.body : fonts.small;
             text(list, name, ImVec2(left, middle - name->FontSize / 2), name_color, kPrayers[i].name);
@@ -1365,25 +1383,21 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
             }
             text(list, row_clock, ImVec2(right, y), time_color, clock_text(time), 1);
             const float line = y + row_clock->FontSize + under_clock;
-            if (i == open && known) {
-                show_open_marks(list, row, left, right, line, thick, [&](float from) { bar(i, ImVec2(from, line), right - from, thick); });
-            } else {
-                bar(i, ImVec2(left, line), right - left, thick);
-                if (known) under = show_marks(list, row, left, right, line + thick, mark);
-            }
+            auto draw_bar = [&](float from) { bar(i, ImVec2(from, line), right - from, thick); };
+            if (i == open && known) show_open_marks(list, row, left, right, line, thick, draw_bar);
+            else if (known) under = show_marks(list, row, i, left, right, line, thick, mark, true, draw_bar);
         } else {
             // Ad, saat, çubuk, lale ve kalan süre 88 birime göre aralıklıdır; basık şeritte sıkışır, uzun hücrede ortalanır.
             const float height = high.y - low.y, tight = std::min(1.0f, height / 88), y = low.y + std::max(0.0f, (height - 88) / 2);
             ImFont* font = fitting({fonts.large, fonts.body}, clock_text(time), high.x - low.x);
             text(list, fonts.small, ImVec2(x, y + 2 * tight), name_color, kPrayers[i].name, 0.5f);
             text(list, font, ImVec2(x, y + 19 * tight + (fonts.large->FontSize - font->FontSize) / 2), time_color, clock_text(time), 0.5f);
-            const float length = std::min(high.x - low.x - 16, 150.0f), line = y + 51 * tight;
-            bar(i, ImVec2(x - length / 2, line), length);
-            if (known) show_marks(list, row, x - length / 2, x + length / 2, line + 4, kSmallMark);
+            const float length = std::min(high.x - low.x - 16, 150.0f), right = x + length / 2, line = y + 51 * tight;
+            if (known) show_marks(list, row, i, x - length / 2, right, line, 4, kSmallMark, false, [&](float from) { bar(i, ImVec2(from, line), right - from); });
             text(list, fonts.small, ImVec2(x, y + 69 * tight), status_color, status, 0.5f);
         }
         if (tapped && i != open && known && (mode == Mode::Sky || layout.broad())) {
-            editor.prayer = under ? under->prayer : i, editor.chosen = under ? int(under->edge) : -1;
+            editor.prayer = i, editor.chosen = under ? int(*under) : -1;
             editor.touched = ImGui::GetTime(), editor.pressed = -1, editor.dragging = false;
         }
         if (under) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -2004,8 +2018,9 @@ void load_fonts(const std::string& path, float density, bool large) {
     fonts.large = load(27, all);
     fonts.title = load(34, turkish);
     fonts.huge = load(40, turkish);
-    fonts.mark = load(13, digits);
-    fonts.chosen_mark = load(15, digits);
+    static const ImWchar durations[] = {' ', ' ', '0', '9', 'a', 'a', 'd', 'd', 'k', 'k', 's', 's', 0};  // "4 sa 5 dk"
+    fonts.mark = load(13, durations);
+    fonts.chosen_mark = load(15, durations);
     fonts.note = fonts.medium = fonts.name = fonts.headline = fonts.clock = fonts.number = nullptr;
     if (!large) return;
     fonts.note = load(22, all);

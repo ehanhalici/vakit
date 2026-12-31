@@ -32,7 +32,7 @@ std::string clock_of(double time, const TimeZone& zone) {
 // Vakit kısaldığı için geç çalan alarmda ayarlanan değil, gerçekten kalan süre yazılır.
 std::string title_of(const Due& due) {
     const int minutes = int(std::lround((due.span.to - due.time) / 60));
-    const std::string left = " " + std::to_string(minutes) + " dk";
+    const std::string left = " " + minutes_text(minutes);
     switch (due.edge) {
         case AlarmEdge::Enter:
             return minutes > 0 ? kTo[due.prayer] + left : std::string(kNames[due.prayer]) + " vakti girdi";
@@ -62,13 +62,19 @@ std::string detail_of(const Due& due, const PrayerTimes& day, const TimeZone& zo
 
 }  // namespace
 
+std::string minutes_text(int minutes) {
+    const std::string rest = std::to_string(minutes % 60) + " dk";
+    if (minutes < 60) return rest;
+    return std::to_string(minutes / 60) + " sa" + (minutes % 60 ? " " + rest : "");
+}
+
 std::optional<AlarmSpan> alarm_span(const PrayerTimes& day, const std::optional<PrayerTimes>& tomorrow, int prayer, AlarmEdge edge) {
     if (!alarm_exists(prayer, edge)) return {};
     const double start = day.*kPrayerTimes[prayer];
     AlarmSpan span{start, start};
     switch (edge) {
         case AlarmEdge::Enter:
-            return AlarmSpan{start - 60 * alarm_limit(edge), start};
+            return AlarmSpan{start - 60 * alarm_limit(prayer, edge), start};
         case AlarmEdge::Kerahat: {
             const Kerahat k = kerahats_of(day)[prayer == 1 ? 1 : 2];
             if (!(k.to > k.from)) return {};

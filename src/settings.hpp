@@ -72,7 +72,8 @@ constexpr AlarmEdge kAlarmEdges[] = {AlarmEdge::Enter, AlarmEdge::Kerahat, Alarm
 constexpr bool alarm_exists(int prayer, AlarmEdge edge) {  // kPrayerTimes sırası
     return edge == AlarmEdge::Enter ? prayer != 1 : edge == AlarmEdge::Exit || prayer == 1 || prayer == 3;
 }
-constexpr int alarm_limit(AlarmEdge edge) { return edge == AlarmEdge::Enter ? 60 : 90; }  // en çok bu kadar dakika kala
+// En çok bu kadar dakika kala. İmsakınki uzundur: sahura veya gece namazına saatler önceden kalkılır.
+constexpr int alarm_limit(int prayer, AlarmEdge edge) { return edge != AlarmEdge::Enter ? 90 : prayer == 0 ? 300 : 60; }
 
 struct Alarms {
     static constexpr int kOff = -1;

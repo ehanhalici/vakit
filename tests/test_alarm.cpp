@@ -30,6 +30,9 @@ void test_texts(const std::string& zones) {
         const char *title, *detail;
     } cases[] = {
         {0, AlarmEdge::Enter, 30, 6, 19, "İmsaka 30 dk", "İmsak 06:49 · İstanbul"},
+        {0, AlarmEdge::Enter, 90, 5, 19, "İmsaka 1 sa 30 dk", "İmsak 06:49 · İstanbul"},
+        {0, AlarmEdge::Enter, 245, 2, 44, "İmsaka 4 sa 5 dk", "İmsak 06:49 · İstanbul"},
+        {0, AlarmEdge::Enter, 300, 1, 49, "İmsaka 5 sa", "İmsak 06:49 · İstanbul"},
         {0, AlarmEdge::Exit, 20, 8, 1, "Sabah namazının çıkmasına 20 dk", "Güneş 08:21 · İstanbul"},
         {1, AlarmEdge::Exit, 0, 9, 5, "Sabah kerahati bitti", "08:21 – 09:05 · İstanbul"},
         {1, AlarmEdge::Kerahat, 10, 12, 50, "Öğle kerahatine 10 dk", "13:00 – 13:10 · İstanbul"},
@@ -37,7 +40,7 @@ void test_texts(const std::string& zones) {
         {2, AlarmEdge::Exit, 20, 15, 8, "Öğlenin çıkmasına 20 dk", "İkindi 15:28 · İstanbul"},
         {3, AlarmEdge::Kerahat, 0, 17, 5, "İkindi kerahati başladı", "17:05 – 17:49 · İstanbul"},
         {4, AlarmEdge::Exit, 0, 19, 16, "Akşam vakti çıktı", "Yatsı 19:16 · İstanbul"},
-        {5, AlarmEdge::Enter, 60, 18, 16, "Yatsıya 60 dk", "Yatsı 19:16 · İstanbul"},
+        {5, AlarmEdge::Enter, 60, 18, 16, "Yatsıya 1 sa", "Yatsı 19:16 · İstanbul"},
     };
     for (const auto& c : cases) {
         const double expected = at(date, c.hour, c.minute, 10800);
@@ -63,13 +66,14 @@ void test_texts(const std::string& zones) {
 }
 
 // Her alarm iki yıl boyunca her gün, takvimin söylediği anda ve bir kez çalar.
-void test_years(const std::string& zones, const SavedPlace& place) {
+void test_years(const std::string& zones, const SavedPlace& place, int imsak) {
     const TimeZone zone(zones, place.zone);
     Alarms alarms;
     int minutes = 0;
     for (int prayer = 0; prayer < 6; ++prayer) {
-        for (const AlarmEdge edge : kAlarmEdges) if (alarm_exists(prayer, edge)) alarms.at(prayer, edge) = minutes % (alarm_limit(edge) + 1), minutes += 7;
+        for (const AlarmEdge edge : kAlarmEdges) if (alarm_exists(prayer, edge)) alarms.at(prayer, edge) = minutes % (alarm_limit(prayer, edge) + 1), minutes += 7;
     }
+    alarms.at(0, AlarmEdge::Enter) = imsak;
     const double start = unix_time({2026, 1, 1}), end = unix_time({2028, 1, 1});
     std::set<double> expected;
     PrayerCalendar calendar(place.location, place.country, place.method);
@@ -111,6 +115,6 @@ int main() {
         {"Kutup", "", "Etc/GMT-1", {85, 0, 0}},  // aylarca vakit yok
         {"Auckland", "NZ", "Pacific/Auckland", {-36.85, 174.76, 0}},
     };
-    parallel_for(std::size(places), [&](std::size_t i) { test_years(zones, places[i]); });
+    parallel_for(std::size(places), [&](std::size_t i) { test_years(zones, places[i], 0), test_years(zones, places[i], alarm_limit(0, AlarmEdge::Enter)); });
     return report("test_alarm");
 }

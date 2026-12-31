@@ -91,7 +91,7 @@ void test_alarms() {
     check(points == 13, "%d alarm noktası", points);
     check(save_alarms(directory, alarms) && !(load_alarms(directory) != alarms), "okunan alarmlar farklı");
     check(save_alarms(directory, {}) && !load_alarms(directory).any(), "kaldırılan alarm kaldı");
-    std::ofstream(directory / "alarm.conf") << "ogle-cikis = 20\ngunes-giris = 5\nogle-kerahat = 5\nimsak-giris = 61\n"
+    std::ofstream(directory / "alarm.conf") << "ogle-cikis = 20\ngunes-giris = 5\nogle-kerahat = 5\nimsak-giris = 301\n"
                                                "aksam-giris = -3\nyatsi-giris = x\nyatsi-cikis = nan\nikindi-kerahat = 90\nikindi-giris\n";
     Alarms expected;
     expected.at(2, AlarmEdge::Exit) = 20, expected.at(3, AlarmEdge::Kerahat) = 90;

@@ -178,7 +178,7 @@ Alarms load_alarms(const fs::path& directory) {
             const auto found = values.find(alarm_name(prayer, edge));
             if (found == values.end() || !alarm_exists(prayer, edge)) continue;
             const double minutes = parse_number(found->second).value_or(Alarms::kOff);
-            if (minutes >= 0 && minutes <= alarm_limit(edge)) alarms.at(prayer, edge) = int(minutes);
+            if (minutes >= 0 && minutes <= alarm_limit(prayer, edge)) alarms.at(prayer, edge) = int(minutes);
         }
     }
     return alarms;
