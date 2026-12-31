@@ -144,7 +144,7 @@ git config core.hooksPath .githooks
 
 ## Android
 
-Uygulama Android 8.0 ve üstünde çalışır; internet, konum ve depolama izni istemez. Bildirim iznini yalnız ilk alarm kurulurken sorar. Derleme araçlarını `make` kendisi getirir. İlk çalıştırma yaklaşık 2 GB indirir ve Android SDK lisansının kabul edildiği anlamına gelir.
+Uygulama Android 8.0 ve üstünde çalışır; internet ve konum izni istemez. Bildirim iznini yalnız ilk alarm kurulurken, ses dosyalarını okuma iznini yalnız alarma telefondan ses eklenirken sorar; ikincisi verilmezse ses, telefonun dosya seçicisinden eklenir. Derleme araçlarını `make` kendisi getirir. İlk çalıştırma yaklaşık 2 GB indirir ve Android SDK lisansının kabul edildiği anlamına gelir.
 
 ```bash
 make android

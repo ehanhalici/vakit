@@ -2,14 +2,18 @@ package io.github.ehanhalici.vakit;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
+import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.media.MediaExtractor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Log;
 import android.view.View;
@@ -25,6 +29,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /** Arayüzün tamamı C++'tadır (android/main.cpp); burada yalnız çizim alanının sınırları belirlenir. */
 public final class MainActivity extends GameActivity {
@@ -65,6 +73,12 @@ public final class MainActivity extends GameActivity {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == LIST_SOUNDS) {
+            if (results.length == 0) soundPicked("", "", "");  // soru yanıtlanmadan kapandı
+            else if (results[0] == PackageManager.PERMISSION_GRANTED) new Thread(this::querySounds).start();
+            else openPicker();
+            return;
+        }
         setAlarmObstacle(Alarm.obstacle(this));
     }
 
@@ -78,12 +92,14 @@ public final class MainActivity extends GameActivity {
         runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1));
     }
 
-    private static final int PICK_SOUND = 2;
+    private static final int PICK_SOUND = 2, LIST_SOUNDS = 3;
     private static final long LARGEST = 50 << 20;  // eklenen ses kopyalanır; film gibi bir dosya telefonu doldurmasın
 
     private static native void setSoundState(int state);  // ui/host.hpp, SoundState
 
     private static native void soundPicked(String file, String title, String error);
+
+    private static native void soundsListed(String[] titles, String[] addresses);
 
     /** Sesi dinletir; `file` null ise susturur. */
     @Keep
@@ -94,8 +110,39 @@ public final class MainActivity extends GameActivity {
         if (!Ringer.preview(getApplicationContext(), file, () -> setSoundState(0))) setSoundState(2);
     }
 
+    /** Telefondaki sesleri listeler; izin yoksa ister, verilmezse sistemin dosya seçicisini açar. */
     @Keep
-    void pickSound() {
+    void listSounds() {
+        String permission = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO : Manifest.permission.READ_EXTERNAL_STORAGE;
+        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) new Thread(this::querySounds).start();
+        else runOnUiThread(() -> requestPermissions(new String[] {permission}, LIST_SOUNDS));
+    }
+
+    private void querySounds() {
+        Uri all = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+        List<String[]> sounds = new ArrayList<>();
+        try (Cursor cursor = getContentResolver().query(all, new String[] {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME}, null, null, null)) {
+            while (cursor != null && cursor.moveToNext()) {
+                if (cursor.getString(1) != null) sounds.add(new String[] {cursor.getString(1), ContentUris.withAppendedId(all, cursor.getLong(0)).toString()});
+            }
+        } catch (RuntimeException error) {
+            Log.w("vakit", "sesler listelenemedi", error);
+            openPicker();
+            return;
+        }
+        Collator order = Collator.getInstance(new Locale("tr"));
+        sounds.sort((a, b) -> order.compare(a[0], b[0]));
+        soundsListed(sounds.stream().map(sound -> sound[0]).toArray(String[]::new), sounds.stream().map(sound -> sound[1]).toArray(String[]::new));
+    }
+
+    /** Listedeki sesi alır; adres boşsa sistemin dosya seçicisini açar. */
+    @Keep
+    void pickSound(String address) {
+        if (address.isEmpty()) openPicker();
+        else new Thread(() -> copySound(Uri.parse(address))).start();
+    }
+
+    private void openPicker() {
         runOnUiThread(() -> {
             try {
                 startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), PICK_SOUND);

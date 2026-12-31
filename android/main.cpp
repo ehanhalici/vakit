@@ -138,7 +138,12 @@ public:
             if (file) java_->DeleteLocalRef(file);
         };
         host.sound_state = [] { return SoundState(sound_state.load()); };
-        host.pick_sound = [this] { call("pickSound", "()V"); };
+        host.list_sounds = [this] { call("listSounds", "()V"); };
+        host.pick_sound = [this](const std::string& address) {
+            const jstring text = java_->NewStringUTF(address.c_str());
+            call("pickSound", "(Ljava/lang/String;)V", text);
+            java_->DeleteLocalRef(text);
+        };
         host.picked_sound = [] {
             const std::lock_guard<std::mutex> lock(picked_mutex);
             return std::exchange(picked_sound, std::nullopt);
@@ -372,7 +377,18 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_ehanhalici_vakit_MainActivity_s
 
 extern "C" JNIEXPORT void JNICALL Java_io_github_ehanhalici_vakit_MainActivity_soundPicked(JNIEnv* env, jclass, jstring file, jstring title, jstring error) {
     const std::lock_guard<std::mutex> lock(picked_mutex);
-    picked_sound = PickedSound{text_of(env, file), text_of(env, title), text_of(env, error)};
+    picked_sound = PickedSound{text_of(env, file), text_of(env, title), text_of(env, error), {}};
+}
+
+extern "C" JNIEXPORT void JNICALL Java_io_github_ehanhalici_vakit_MainActivity_soundsListed(JNIEnv* env, jclass, jobjectArray titles, jobjectArray addresses) {
+    std::vector<ListedSound> list;
+    for (jsize i = 0, count = env->GetArrayLength(titles); i < count; ++i) {
+        const jstring title = jstring(env->GetObjectArrayElement(titles, i)), address = jstring(env->GetObjectArrayElement(addresses, i));
+        list.push_back({text_of(env, title), text_of(env, address)});
+        env->DeleteLocalRef(title), env->DeleteLocalRef(address);
+    }
+    const std::lock_guard<std::mutex> lock(picked_mutex);
+    picked_sound = PickedSound{{}, "", "", std::move(list)};
 }
 
 void android_main(android_app* android) {
