@@ -152,7 +152,7 @@ make android
 
 Bu, geliştirirken kullanılan deneme paketidir; USB hata ayıklaması açık bir telefona `make android-install` kurar. Yayınlanan, küçültülmüş paketi `make android-apk` üretir.
 
-Ana ekrana eklenebilen yedi widget vardır: ikisi sıradaki vakti, biri aynısını ince şeritte, dördü altı vakti gösterir. Yer ve ayarlar uygulamada seçilenlerdir. Widget'lar arka planda çalışmaz: görünüşleri günde on kadar kez, vakit veya kerahat değişince yenilenir, geri sayımı Android'in kendi sayacı işletir. Uyuyan telefonu uyandırmazlar.
+Ana ekrana eklenebilen yedi widget vardır: ikisi sıradaki vakti, biri aynısını ince şeritte, dördü altı vakti gösterir. Yer ve ayarlar uygulamada seçilenlerdir. Widget'lar arka planda çalışmaz: görünüşleri günde on kadar kez, vakit veya kerahat değişince yenilenir, geri sayımı Android'in kendi sayacı işletir. Uyuyan telefonu uyandırmazlar. Pil tasarrufu açıkken de vaktinde yenilenirler; yalnız Vakit'in arka planda çalışması telefonun ayarlarından ayrıca kısıtlandıysa uygulama açılana kadar beklerler.
 
 Alarmlar da uygulama kapalıyken çalar; Android'e yalnız sıradaki alarm verilir. ASUS, Xiaomi, Huawei gibi bazı markalar kapalı uygulamanın alarmını engeller: telefonun ayarlarında Vakit'e "otomatik başlatma" izni verilmelidir. Bir alarm böyle kaçarsa açılan satırda "otomatik başlatma kapalı" yazar.
 

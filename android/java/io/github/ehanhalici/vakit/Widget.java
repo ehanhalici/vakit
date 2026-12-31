@@ -86,11 +86,16 @@ public abstract class Widget extends AppWidgetProvider {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         if (time == 0) {
             alarms.cancel(alarm);
-        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            alarms.setExact(AlarmManager.RTC, time, alarm);
+        } else if (Alarm.exact(context)) {
+            // Pil tasarrufunda Android öbür alarmları uygulama açılana dek bekletir, geri sayım eksiye düşerdi.
+            // Android 11 ve öncesi bu öncelikli türü dokuz dakikada bir çalıştırır; hemen ardından çalacak vakit alarmı
+            // gecikmesin diye önceliği ona bırakılır, o çalınca widget'lar da yenilenir.
+            boolean yields = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && Alarm.within(context, time, 10 * 60 * 1000);
+            if (yields) alarms.setExact(AlarmManager.RTC, time, alarm);
+            else alarms.setExactAndAllowWhileIdle(AlarmManager.RTC, time, alarm);
         } else {
-            // Tam zamanlısı izin ister. İzinsiz alarma en az 10 dakikalık (yakınsa kalan sürenin 3/4'ü kadar) bir
-            // aralık verilir ve sistem çoğunlukla sonunu bekler; aralık vakitte bitirilir ki geri sayım eksiye düşmesin.
+            // Android 12'de kesin alarm izni geri alınmış. İzinsiz alarma en az 10 dakikalık (yakınsa kalan sürenin 3/4'ü
+            // kadar) bir aralık verilir ve sistem çoğunlukla sonunu bekler; aralık vakitte bitirilir.
             long end = time + 500, left = Math.max(0, end - System.currentTimeMillis());
             long window = Math.min(10 * 60 * 1000, left * 3 / 7);
             alarms.setWindow(AlarmManager.RTC, end - window, window, alarm);

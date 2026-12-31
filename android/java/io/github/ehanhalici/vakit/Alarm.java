@@ -43,6 +43,7 @@ public final class Alarm extends BroadcastReceiver {
         }
         if (intent.getAction() == null) saved(context).edit().putBoolean(BLOCKED, false).apply();  // alarmın kendisi
         update(context, false);
+        if (intent.getAction() == null) Widget.refresh(context);  // vakti gelmiş olabilir (Widget.schedule)
     }
 
     private static SharedPreferences saved(Context context) {
@@ -80,8 +81,15 @@ public final class Alarm extends BroadcastReceiver {
         else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, Long.parseLong(ring[0]) * 1000, alarm);
     }
 
-    private static boolean exact(Context context) {
+    /** Kesin zamanlı alarm kurulabilir mi */
+    static boolean exact(Context context) {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.S || context.getSystemService(AlarmManager.class).canScheduleExactAlarms();
+    }
+
+    /** Kurulu alarm `time` anında ya da ondan sonraki `span` içinde mi çalacak; milisaniye. */
+    static boolean within(Context context, long time, long span) {
+        long next = saved(context).getLong(NEXT, 0) * 1000;
+        return next >= time / 1000 * 1000 && next < time + span;
     }
 
     static boolean permitted(Context context) {
