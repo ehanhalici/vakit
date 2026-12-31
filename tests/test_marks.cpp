@@ -85,10 +85,12 @@ void test_closed(float width, float mark) {
                                                {{step * float(d), mark}, {step * float(c), mark}, {step * float(b), mark}, {step * float(a), mark}, {0, mark}}}) {
             check_placed(marks, -1, 0, -mark / 2, width + mark / 2, "kapalı satır");
         }
-        if (width < 264) continue;  // şeridin hücrelerinde süre yazmaz
         std::vector<AlarmMark> labelled = {{kClosedLead / 2, mark}, {step * float(c), mark}, {step * float(b), mark}};
         const int minutes[] = {a * 15, d * 5, a * 5};
         for (std::size_t i = 0; i < 3; ++i) labelled[i].label = label_of(labelled[i].at, mark, minutes[i], width);
+        float needed = -kMarkGap;
+        for (const AlarmMark& one : labelled) needed += one.width + std::fabs(one.label) + kMarkGap;
+        if (needed > width + mark) continue;  // ui/app.cpp show_marks: sığmıyorsa süre yazmaz
         check_placed(labelled, -1, 0, -mark / 2, width + mark / 2, "süreli kapalı satır");
     }
 }

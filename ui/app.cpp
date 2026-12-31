@@ -1100,7 +1100,7 @@ Track draw_track(ImDrawList* list, const RowTimes& row, float left, float right,
     return {row.start, row.end, start, right, lead, limit};
 }
 
-// Kapalı satırın çubuğu ve kurulu alarmları; `mark` lalenin genişliğidir, `labelled` ise süreleri de yazar. Farenin
+// Kapalı satırın çubuğu ve kurulu alarmları; `mark` lalenin genişliğidir, `labelled` ise sığdıkça süreleri de yazar. Farenin
 // altındaki lalenin alarmını döner.
 template <class Bar>
 std::optional<AlarmEdge> show_marks(ImDrawList* list, const RowTimes& row, int prayer, float left, float right, float top, float thick, float mark, bool labelled, Bar draw_bar) {
@@ -1115,6 +1115,9 @@ std::optional<AlarmEdge> show_marks(ImDrawList* list, const RowTimes& row, int p
         const float at = track.at(point.span.at(minutes));
         edges.push_back(point.edge), marks.push_back({at, mark, labelled ? label_room(at, mark, minutes, right) : 0});
     }
+    float needed = -kMarkGap;
+    for (const AlarmMark& one : marks) needed += one.width + std::fabs(one.label) + kMarkGap;
+    if (needed > right - left + mark) for (AlarmMark& one : marks) one.label = 0;  // dar hücrede iki alarmın yazısı sığmaz
     const Marks placed = place_marks(marks, -1, 0, left - mark / 2, right + mark / 2, kMarkGap);
     const bool numbered = mark >= kClosedMark;
     const float tick = numbered ? 3 : labelled ? kSmallTick : 2, under = top + thick;
@@ -1393,7 +1396,7 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
             text(list, fonts.small, ImVec2(x, y + 2 * tight), name_color, kPrayers[i].name, 0.5f);
             text(list, font, ImVec2(x, y + 19 * tight + (fonts.large->FontSize - font->FontSize) / 2), time_color, clock_text(time), 0.5f);
             const float length = std::min(high.x - low.x - 16, 150.0f), right = x + length / 2, line = y + 51 * tight;
-            if (known) show_marks(list, row, i, x - length / 2, right, line, 4, kSmallMark, false, [&](float from) { bar(i, ImVec2(from, line), right - from); });
+            if (known) show_marks(list, row, i, x - length / 2, right, line, 4, kSmallMark, height >= 88, [&](float from) { bar(i, ImVec2(from, line), right - from); });
             text(list, fonts.small, ImVec2(x, y + 69 * tight), status_color, status, 0.5f);
         }
         if (tapped && i != open && known && (mode == Mode::Sky || layout.broad())) {
