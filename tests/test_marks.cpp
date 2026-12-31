@@ -63,7 +63,7 @@ void test_open(float width, int limit) {
 void test_closed(float width, float mark, float overhang) {
     for (int count = 1; count <= 3; ++count) {
         const float beyond = std::min(overhang, mark / 2), wide = std::min(mark, (width + 2 * beyond - kMarkGap * float(count - 1)) / float(count));
-        check(wide >= 26, "%.0f dp hücrede %d lale: %.1f dp", width, count, wide);
+        check(wide >= kClosedMark, "%.0f dp hücrede %d lale: %.1f dp", width, count, wide);
         for (int a = 0; a <= 20; ++a) for (int b = 0; b <= 20; ++b) for (int c = 0; c <= 20; ++c) {
             const float step = width / 20;
             std::vector<AlarmMark> marks = {{step * float(a), wide}, {step * float(b), wide}, {step * float(c), wide}};
@@ -81,6 +81,6 @@ int main() {
     for (float width = 420; width <= 2560; width *= 1.13f) widths.push_back(width);
     parallel_for(widths.size(), [&](std::size_t i) { test_open(widths[i], 60), test_open(widths[i], 300); });
     for (const float width : {76.0f, 90.0f, 98.0f, 150.0f}) test_closed(width, kClosedMark, kCellOverhang);
-    for (const float width : {264.0f, 332.0f, 724.0f}) for (const float mark : {kClosedMark, 36.0f}) test_closed(width, mark, kMarkOverhang);
+    for (const float width : {264.0f, 332.0f, 724.0f}) for (const float mark : {kClosedMark, 29.0f}) test_closed(width, mark, kMarkOverhang);
     return report("test_marks");
 }

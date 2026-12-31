@@ -67,7 +67,7 @@ bool coloring() { return show_periods && mode == Mode::Sky; }  // vakit renkleri
 
 struct Fonts {
     ImFont *small, *body, *large, *title, *huge;
-    ImFont *chosen_mark, *mark, *long_mark, *least_mark;  // lalelerin içindeki süreler, büyükten küçüğe
+    ImFont *chosen_mark, *mark, *long_mark, *least_mark, *tiny_mark;  // lalelerin içindeki süreler, büyükten küçüğe
     ImFont *note, *medium, *name, *headline, *clock, *number;  // yalnız Host::large_type ise; son ikisinde yalnız rakamlar vardır
 } fonts;
 
@@ -1039,13 +1039,16 @@ void draw_mark(ImDrawList* list, float x, float top, float width, ImU32 color, i
     draw_lale(list, ImVec2(x, top), width, color, minutes >= 0, kLaleRatio);
     if (minutes < 0) return;
     const std::string label = minutes < 60 ? std::to_string(minutes) : format("%d:%02d", minutes / 60, minutes % 60);
-    ImFont* const font = fitting({fonts.chosen_mark, fonts.mark, fonts.long_mark, fonts.least_mark}, label, 0.82f * width);
-    text(list, font, ImVec2(x, top + 0.6f * width * kLaleRatio - 0.54f * font->FontSize), kInk, label, 0.5f);
+    ImFont* const font = fitting({fonts.chosen_mark, fonts.mark, fonts.long_mark, fonts.least_mark, fonts.tiny_mark}, label, (minutes < 60 ? 0.7f : 0.88f) * width);
+    if (text_width(font, label) > 0.95f * width) return;  // başka satır açıkken sıkışan lale yazısız durur
+    // Küçük rakamlar açık renk lalede seçilsin: tam siyah ve kalın (yarım piksel arayla iki kez)
+    const ImVec2 at(std::round(x - text_width(font, label) / 2 - 0.25f), std::floor(top + 0.6f * width * kLaleRatio - 0.54f * font->FontSize));
+    for (const float shift : {0.0f, 0.5f}) list->AddText(font, font->FontSize, ImVec2(at.x + shift, at.y), IM_COL32_BLACK, label.c_str());
 }
 
 ImU32 mark_color(int prayer, AlarmEdge edge, bool chosen) {
-    if (warns(prayer, edge)) return chosen ? kKerahat : IM_COL32(196, 88, 78, 255);
-    return chosen ? kAccent : IM_COL32(168, 143, 98, 255);
+    if (warns(prayer, edge)) return chosen ? IM_COL32(255, 160, 146, 255) : IM_COL32(244, 122, 108, 255);
+    return chosen ? IM_COL32(252, 226, 172, 255) : kAccent;
 }
 
 // Alarmın çubuktaki yerini gösteren ince çizgi; laleye uzanır.
@@ -1313,7 +1316,7 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
     ImFont* const row_clock = !layout.broad() ? fonts.large : big ? fonts.clock : layout.cell >= 66 && layout.column >= 300 ? fonts.huge : layout.cell >= 60 ? fonts.title : fonts.large;
     const float thick = big ? 6 : 4, under_clock = layout.broad() ? 8 : 1;  // çubuğun kalınlığı ve saate uzaklığı
     const float needed = row_clock->FontSize + under_clock + thick + kOpenBelow + (big ? 20 : layout.broad() ? 4 : 0);
-    const float content = row_clock->FontSize + thick, mark_most = big ? 36 : kClosedMark;
+    const float content = row_clock->FontSize + thick, mark_most = big ? 29 : kClosedMark;
     // Listede açık satır ile alarmlı satırlar gereken yeri alır, kalanı öbürleri paylaşır; yetmezse laleler küçülür.
     std::array<float, 6> heights;
     heights.fill(layout.cell);
@@ -2030,8 +2033,9 @@ void load_fonts(const std::string& path, float density, bool large) {
     fonts.large = load(27, all);
     fonts.title = load(34, turkish);
     fonts.huge = load(40, turkish);
-    fonts.least_mark = load(11, digits);
-    fonts.long_mark = load(12, digits);
+    fonts.least_mark = load(10, digits);
+    fonts.tiny_mark = load(9, digits);
+    fonts.long_mark = load(11, digits);
     fonts.mark = load(13, digits);
     fonts.chosen_mark = load(15, digits);
     fonts.note = fonts.medium = fonts.name = fonts.headline = fonts.clock = fonts.number = nullptr;
