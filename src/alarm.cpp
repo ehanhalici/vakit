@@ -29,24 +29,6 @@ std::string clock_of(double time, const TimeZone& zone) {
     return text;
 }
 
-// Vakit kısaldığı için geç çalan alarmda ayarlanan değil, gerçekten kalan süre yazılır.
-std::string title_of(const Due& due) {
-    const int minutes = int(std::lround((due.span.to - due.time) / 60));
-    const std::string left = " " + minutes_text(minutes);
-    switch (due.edge) {
-        case AlarmEdge::Enter:
-            return minutes > 0 ? kTo[due.prayer] + left : std::string(kNames[due.prayer]) + " vakti girdi";
-        case AlarmEdge::Kerahat: {
-            const std::string name = due.prayer == 1 ? "Öğle" : "İkindi";
-            return minutes > 0 ? name + " kerahatine" + left : name + " kerahati başladı";
-        }
-        case AlarmEdge::Exit:
-            break;
-    }
-    if (due.prayer == 1) return minutes > 0 ? "Sabah kerahatinin bitmesine" + left : "Sabah kerahati bitti";
-    return minutes > 0 ? std::string(kOf[due.prayer]) + " çıkmasına" + left : std::string(kOver[due.prayer]) + " çıktı";
-}
-
 // Hedefin saati; kerahatte başı ve sonu
 std::string detail_of(const Due& due, const PrayerTimes& day, const TimeZone& zone, const std::string& place) {
     std::string text;
@@ -66,6 +48,22 @@ std::string minutes_text(int minutes) {
     const std::string rest = std::to_string(minutes % 60) + " dk";
     if (minutes < 60) return rest;
     return std::to_string(minutes / 60) + " sa" + (minutes % 60 ? " " + rest : "");
+}
+
+std::string alarm_text(int prayer, AlarmEdge edge, int minutes) {
+    const std::string left = " " + minutes_text(minutes);
+    switch (edge) {
+        case AlarmEdge::Enter:
+            return minutes > 0 ? kTo[prayer] + left : std::string(kNames[prayer]) + " vakti girdi";
+        case AlarmEdge::Kerahat: {
+            const std::string name = prayer == 1 ? "Öğle" : "İkindi";
+            return minutes > 0 ? name + " kerahatine" + left : name + " kerahati başladı";
+        }
+        case AlarmEdge::Exit:
+            break;
+    }
+    if (prayer == 1) return minutes > 0 ? "Sabah kerahatinin bitmesine" + left : "Sabah kerahati bitti";
+    return minutes > 0 ? std::string(kOf[prayer]) + " çıkmasına" + left : std::string(kOver[prayer]) + " çıktı";
 }
 
 std::optional<AlarmSpan> alarm_span(const PrayerTimes& day, const std::optional<PrayerTimes>& tomorrow, int prayer, AlarmEdge edge) {
@@ -119,7 +117,7 @@ std::optional<Ring> next_ring(const SavedPlace& place, const TimeZone& zone, con
                 if (!(due.time > after) || (!first.empty() && due.time > first[0].time)) continue;
                 if (!first.empty() && due.time < first[0].time) first.clear(), titles.clear();
                 if (first.empty()) detail = detail_of(due, *today, zone, place.name), last = std::min(last, day + 1);
-                first.push_back(due), titles.push_back(title_of(due));
+                first.push_back(due), titles.push_back(alarm_text(prayer, edge, int(std::lround((span->to - due.time) / 60))));  // vakit kısaysa ayarlanan değil, gerçekten kalan süre
             }
         }
         today = tomorrow;
@@ -127,12 +125,18 @@ std::optional<Ring> next_ring(const SavedPlace& place, const TimeZone& zone, con
     if (first.empty()) return {};
     // Biten vakit ile giren vakit aynı andır; ikisi de kuruluysa girenin yazısı yeter.
     std::string title;
+    std::optional<Sound> sound;
+    bool endless = false;
     for (std::size_t i = 0; i < first.size(); ++i) {
         bool told = false;
         for (const Due& other : first) told |= first[i].edge == AlarmEdge::Exit && other.edge == AlarmEdge::Enter && other.span.to == first[i].span.to;
-        if (!told) title += (title.empty() ? "" : " · ") + titles[i];
+        const Sound& own = alarms.sound(first[i].prayer, first[i].edge);
+        endless |= own.endless;
+        if (told) continue;
+        title += (title.empty() ? "" : " · ") + titles[i];
+        if (!sound) sound = own;
     }
-    return Ring{first[0].time, title, detail};
+    return Ring{first[0].time, title, detail, {sound->name, endless}};
 }
 
 }  // namespace vakit

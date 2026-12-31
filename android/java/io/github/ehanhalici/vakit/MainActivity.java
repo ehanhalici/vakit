@@ -1,10 +1,17 @@
 package io.github.ehanhalici.vakit;
 
 import android.Manifest;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.database.Cursor;
+import android.media.MediaExtractor;
+import android.net.Uri;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Log;
 import android.view.View;
 import androidx.annotation.Keep;
 import androidx.core.graphics.Insets;
@@ -13,6 +20,11 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.google.androidgamesdk.GameActivity;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
 
 /** Arayüzün tamamı C++'tadır (android/main.cpp); burada yalnız çizim alanının sınırları belirlenir. */
 public final class MainActivity extends GameActivity {
@@ -38,10 +50,11 @@ public final class MainActivity extends GameActivity {
 
     private static native void setAlarmObstacle(int obstacle);
 
-    /** Uygulama arkadayken izin değişmiş, bir alarm kaçmış olabilir. */
+    /** Uygulama arkadayken izin değişmiş, bir alarm kaçmış olabilir. Uygulamayı açmak çalan alarmı susturur. */
     @Override
     protected void onResume() {
         super.onResume();
+        Ringer.stop();
         Context context = getApplicationContext();
         new Thread(() -> {
             Alarm.check(context);
@@ -63,6 +76,86 @@ public final class MainActivity extends GameActivity {
         if (!any || Alarm.permitted(this) || saved.getBoolean("asked", false)) return;
         saved.edit().putBoolean("asked", true).apply();
         runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1));
+    }
+
+    private static final int PICK_SOUND = 2;
+    private static final long LARGEST = 50 << 20;  // eklenen ses kopyalanır; film gibi bir dosya telefonu doldurmasın
+
+    private static native void setSoundState(int state);  // ui/host.hpp, SoundState
+
+    private static native void soundPicked(String file, String title, String error);
+
+    /** Sesi dinletir; `file` null ise susturur. */
+    @Keep
+    void playSound(String file) {
+        Ringer.stop();
+        if (file == null) return;
+        setSoundState(1);
+        if (!Ringer.preview(getApplicationContext(), file, () -> setSoundState(0))) setSoundState(2);
+    }
+
+    @Keep
+    void pickSound() {
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*"), PICK_SOUND);
+            } catch (ActivityNotFoundException missing) {
+                soundPicked("", "", "Telefonda dosya seçici yok");
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_SOUND) return;
+        Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null) soundPicked("", "", "");
+        else new Thread(() -> copySound(uri)).start();
+    }
+
+    /** Seçilen dosya başka bir uygulamanın olabilir; önce buraya kopyalanır, C++ onu ayar klasörüne alır. */
+    private void copySound(Uri uri) {
+        String title = "ses";
+        try (Cursor cursor = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) title = cursor.getString(0);
+        } catch (RuntimeException unknown) {
+            Log.w("vakit", "dosyanın adı okunamadı", unknown);
+        }
+        File copy = new File(getCacheDir(), "ses");
+        try (InputStream from = getContentResolver().openInputStream(uri); OutputStream to = Files.newOutputStream(copy.toPath())) {
+            if (from == null) throw new IOException("açılamadı");
+            byte[] part = new byte[1 << 16];
+            long size = 0;
+            for (int read; (read = from.read(part)) > 0; to.write(part, 0, read)) {
+                if ((size += read) > LARGEST) {
+                    soundPicked("", "", "Dosya çok büyük");
+                    return;
+                }
+            }
+        } catch (IOException | RuntimeException error) {
+            Log.w("vakit", "ses kopyalanamadı", error);
+            soundPicked("", "", "Dosya okunamadı");
+            return;
+        }
+        if (audible(copy)) soundPicked(copy.getPath(), title, "");
+        else soundPicked("", "", "Bu dosya çalınamıyor");
+    }
+
+    private static boolean audible(File file) {
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(file.getPath());
+            for (int i = 0; i < extractor.getTrackCount(); ++i) {
+                String kind = extractor.getTrackFormat(i).getString("mime");
+                if (kind != null && kind.startsWith("audio/")) return true;
+            }
+            return false;
+        } catch (IOException | RuntimeException unknown) {
+            return false;
+        } finally {
+            extractor.release();
+        }
     }
 
     /** Yer veya ayar değişmiş olabilir. */

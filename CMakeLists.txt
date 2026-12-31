@@ -63,7 +63,7 @@ else()
   find_package(glfw3 REQUIRED)
   find_package(OpenGL REQUIRED)
   target_link_libraries(vakit_ui PUBLIC glfw OpenGL::GL)
-  add_executable(main desktop/main.cpp desktop/alarm.cpp imgui/backends/imgui_impl_glfw.cpp)
+  add_executable(main desktop/main.cpp desktop/alarm.cpp desktop/sound.cpp imgui/backends/imgui_impl_glfw.cpp)
   target_compile_options(main PRIVATE -Wall)
   target_link_libraries(main PRIVATE vakit_ui ${CMAKE_DL_LIBS})
   # data/ programın yanında aranır. ./main hep yayın derlemesidir; öbürleri kendi klasöründe kalır.

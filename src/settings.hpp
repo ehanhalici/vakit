@@ -9,6 +9,7 @@
 #include <string>
 
 #include "prayer.hpp"
+#include "sounds.hpp"
 
 namespace vakit {
 
@@ -75,17 +76,28 @@ constexpr bool alarm_exists(int prayer, AlarmEdge edge) {  // kPrayerTimes sıra
 // En çok bu kadar dakika kala. İmsakınki uzundur: sahura veya gece namazına saatler önceden kalkılır.
 constexpr int alarm_limit(int prayer, AlarmEdge edge) { return edge != AlarmEdge::Enter ? 90 : prayer == 0 ? 300 : 60; }
 
+struct Sound {
+    std::string name = kUsualSound;  // src/sounds.hpp
+    bool endless = false;            // kapatılana kadar çalar
+    bool operator==(const Sound& other) const { return name == other.name && endless == other.endless; }
+    bool operator!=(const Sound& other) const { return !(*this == other); }
+};
+
 struct Alarms {
     static constexpr int kOff = -1;
     std::array<std::array<int, 3>, 6> minutes;  // o ana kaç dakika kala; 0 tam o an
+    std::array<std::array<Sound, 3>, 6> sounds;  // alarm kaldırılsa da durur, yeniden kurulunca aynı sesle çalar
+    std::optional<Sound> common;  // varsa bütün alarmların sesi budur
     Alarms() { for (auto& prayer : minutes) prayer.fill(kOff); }
     int& at(int prayer, AlarmEdge edge) { return minutes[std::size_t(prayer)][std::size_t(edge)]; }
     int at(int prayer, AlarmEdge edge) const { return minutes[std::size_t(prayer)][std::size_t(edge)]; }
-    bool any() const { return *this != Alarms(); }
-    bool operator!=(const Alarms& other) const { return minutes != other.minutes; }
+    Sound& sound(int prayer, AlarmEdge edge) { return common ? *common : sounds[std::size_t(prayer)][std::size_t(edge)]; }
+    const Sound& sound(int prayer, AlarmEdge edge) const { return common ? *common : sounds[std::size_t(prayer)][std::size_t(edge)]; }
+    bool any() const { return minutes != Alarms().minutes; }
+    bool operator!=(const Alarms& other) const { return minutes != other.minutes || sounds != other.sounds || common != other.common; }
 };
 
-// Dosya: <directory>/alarm.conf. Yazmayan, tanınmayan veya sınırı aşan alarm kapalıdır.
+// Dosya: <directory>/alarm.conf. Yazmayan, tanınmayan veya sınırı aşan alarm kapalıdır, tanınmayan ses kUsualSound olur.
 Alarms load_alarms(const std::filesystem::path& directory);
 bool save_alarms(const std::filesystem::path& directory, const Alarms& alarms);
 

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="alarms">Vakit alarmları</string>
+    <string name="dismiss">Kapat</string>
     <string name="widget_clock">Sıradaki vakit</string>
     <string name="widget_clock_info">Saati büyük, kalan süre altında</string>
     <string name="widget_countdown">Geri sayım</string>

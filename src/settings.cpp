@@ -59,6 +59,21 @@ Values read_values(const fs::path& path) {
     return values;
 }
 
+constexpr char kCommon[] = "ortak", kYes[] = "evet";
+
+// "ogle-cikis-ses = damla", "ogle-cikis-surekli = evet"
+Sound read_sound(Values& values, const std::string& alarm) {
+    Sound sound;
+    if (const std::string& name = values[alarm + "-ses"]; known_sound(name)) sound.name = name;
+    sound.endless = values[alarm + "-surekli"] == kYes;
+    return sound;
+}
+
+void write_sound(std::ostream& file, const std::string& alarm, const Sound& sound) {
+    file << alarm << "-ses = " << sound.name << '\n';
+    if (sound.endless) file << alarm << "-surekli = " << kYes << '\n';
+}
+
 // Yer ve yöntem, iki dosyada da aynı adlarla yazılıdır.
 Method read_method(Values& values) {
     Method method = kUsualMethod;
@@ -172,11 +187,14 @@ bool save_place(const fs::path& directory, const SavedPlace& place) {
 Alarms load_alarms(const fs::path& directory) {
     Alarms alarms;
     if (directory.empty()) return alarms;
-    const Values values = read_values(directory / kAlarmFile);
+    Values values = read_values(directory / kAlarmFile);
+    if (values.count(std::string(kCommon) + "-ses")) alarms.common = read_sound(values, kCommon);
     for (int prayer = 0; prayer < 6; ++prayer) {
         for (const AlarmEdge edge : kAlarmEdges) {
+            if (!alarm_exists(prayer, edge)) continue;
+            alarms.sounds[std::size_t(prayer)][std::size_t(edge)] = read_sound(values, alarm_name(prayer, edge));
             const auto found = values.find(alarm_name(prayer, edge));
-            if (found == values.end() || !alarm_exists(prayer, edge)) continue;
+            if (found == values.end()) continue;
             const double minutes = parse_number(found->second).value_or(Alarms::kOff);
             if (minutes >= 0 && minutes <= alarm_limit(prayer, edge)) alarms.at(prayer, edge) = int(minutes);
         }
@@ -187,9 +205,11 @@ Alarms load_alarms(const fs::path& directory) {
 bool save_alarms(const fs::path& directory, const Alarms& alarms) {
     return write_file(directory, kAlarmFile, [&](std::ostream& file) {
         file << "# Vakit: alarmlar, o ana kaç dakika kala; yazmayan kapalıdır\n";
+        if (alarms.common) write_sound(file, kCommon, *alarms.common);
         for (int prayer = 0; prayer < 6; ++prayer) {
             for (const AlarmEdge edge : kAlarmEdges) {
                 if (const int minutes = alarms.at(prayer, edge); minutes >= 0) file << alarm_name(prayer, edge) << " = " << minutes << '\n';
+                if (const Sound& sound = alarms.sounds[std::size_t(prayer)][std::size_t(edge)]; !(sound == Sound())) write_sound(file, alarm_name(prayer, edge), sound);
             }
         }
     });

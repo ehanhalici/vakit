@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1022,7 +1023,25 @@ struct Editor {
     double touched = 0;    // son dokunma, ImGui saati
     std::array<std::array<int, 3>, 6> removed{};  // kaldırılan alarmın süresi, yeniden eklenirse; 0 ise kUsualAlarm
 } editor;
-constexpr int kCrossPressed = 100;
+constexpr int kCrossPressed = 100, kSoundPressed = 101;
+
+// Alarmın sesinin seçildiği panel
+struct SoundPanel {
+    bool open = false, shown = false;  // istendi; ekranda duruyor
+    int prayer = 0;
+    AlarmEdge edge = AlarmEdge::Enter;
+    float beside = 0, level = 0;  // geniş pencerede satırın sağı ve üstü
+    std::string playing, error;   // dinlenen ses; son hata
+    bool picking = false;         // sistemin dosya seçicisi açık
+    std::vector<std::string> own; // eklenmiş sesler
+    float scroll = 0, press_y = 0, press_scroll = 0;
+    bool pressed = false, moved = false;  // parmak listede; liste onunla kaydı
+    // Sistemin seçicisi yoksa: gezilen klasör ve içindeki klasörlerle ses dosyaları
+    bool browsing = false;
+    std::filesystem::path folder;
+    std::vector<std::filesystem::path> folders, files;
+} sound_panel;
+Host sound_host;  // yalnız ses işlevleri kullanılır
 
 // Satırdaki vaktin günü ve süresi; geceleyin süren veya sıradaki vakit komşu günün olabilir.
 struct RowTimes {
@@ -1130,6 +1149,19 @@ const char* alarm_name(int prayer, AlarmEdge edge) {
     return prayer == 1 ? "Kerahatin bitişine alarm" : "Çıkışına alarm";
 }
 
+void open_sound_panel(int prayer, AlarmEdge edge, float beside, float level) {
+    sound_panel = {};
+    sound_panel.open = true, sound_panel.prayer = prayer, sound_panel.edge = edge, sound_panel.beside = beside, sound_panel.level = level;
+    sound_panel.own = own_sounds(settings_folder);
+}
+
+void draw_note(ImDrawList* list, ImVec2 center, ImU32 color) {
+    list->AddEllipseFilled(ImVec2(center.x - 2.2f, center.y + 3.8f), ImVec2(3.1f, 2.4f), color, -0.35f, 20);
+    list->AddRectFilled(ImVec2(center.x - 0.1f, center.y - 6), ImVec2(center.x + 1.3f, center.y + 3.6f), color);
+    list->AddBezierCubic(ImVec2(center.x + 0.6f, center.y - 5.6f), ImVec2(center.x + 1.5f, center.y - 2.8f), ImVec2(center.x + 5.4f, center.y - 2.6f),
+                         ImVec2(center.x + 4, center.y + 1.2f), color, 1.6f);
+}
+
 constexpr float kOpenTick = 3, kOpenBelow = kOpenTick + kChosenMark * kLaleRatio + 2;  // açık satırda çubuğun altı
 
 // Açık satırın çubuğu, laleleri ve dokunmaları. Satırın kendi düğmesi az önce konmuş olmalıdır. `top` çubuğun üstü,
@@ -1146,6 +1178,7 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
     const std::vector<AlarmPoint> points = alarm_points(row, prayer);
     std::vector<AlarmMark> marks;
     int chosen = -1;
+    if (sound_panel.open) editor.touched = time;
     if (editor.chosen >= 0 && !active && time - editor.touched > kChosenTime) editor.chosen = -1;
     for (const auto& [edge, span] : points) {
         const int minutes = alarms.at(prayer, edge);
@@ -1154,17 +1187,18 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
         marks.push_back({at, mark});
     }
     if (chosen < 0) editor.chosen = -1;  // o gün böyle bir an yok
-    const Marks placed = place_marks(marks, chosen, editor.dragging ? 0 : kCross, left - kMarkOverhang, right + kMarkOverhang, kMarkGap);
+    const Marks placed = place_marks(marks, chosen, editor.dragging ? 0 : kTools, left - kMarkOverhang, right + kMarkOverhang, kMarkGap);
 
     const float under = top + thick, middle = under + kOpenTick + kOpenMark * kLaleRatio / 2;
-    int near = -1;  // farenin altındaki: noktanın sırası, kCrossPressed veya -1
-    if (mouse.y > top - 4 && mouse.y < under + kOpenBelow + 10) {
+    const float note_x = placed.tools - (kTools - kCross) / 2, cross_x = placed.tools + (kTools - kCross) / 2;
+    int near = -1;  // farenin altındaki: AlarmEdge, kCrossPressed, kSoundPressed veya -1
+    if (!sound_panel.open && mouse.y > top - 4 && mouse.y < under + kOpenBelow + 10) {
         float least = kReach;
         auto closer = [&](float x, int which) {
             if (const float away = std::fabs(mouse.x - x); away < least) least = away, near = which;
         };
         for (std::size_t i = 0; i < points.size(); ++i) closer(placed.centers[i], int(points[i].edge));
-        if (chosen >= 0 && !editor.dragging) closer(placed.cross, kCrossPressed);
+        if (chosen >= 0 && !editor.dragging) closer(note_x, kSoundPressed), closer(cross_x, kCrossPressed);
     }
 
     if (active || (hovered && (ImGui::GetIO().MouseDelta.x != 0 || ImGui::GetIO().MouseDelta.y != 0))) editor.touched = time;
@@ -1192,6 +1226,9 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
             int& minutes = alarms.at(prayer, edge);
             editor.removed[std::size_t(prayer)][std::size_t(edge)] = minutes, minutes = Alarms::kOff;
             editor.chosen = -1, forget_touch(), save_alarm_settings();
+        } else if (near == kSoundPressed && chosen >= 0) {
+            open_sound_panel(prayer, AlarmEdge(editor.chosen), right + layout.inset + 14, top);
+            forget_touch();
         } else if (near >= 0 && near <= int(AlarmEdge::Exit)) {
             if (int& minutes = alarms.at(prayer, AlarmEdge(near)); minutes < 0) {
                 const int before = editor.removed[std::size_t(prayer)][std::size_t(near)];
@@ -1216,8 +1253,11 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
         draw_mark(list, placed.centers[i], under + kOpenTick, marks[i].width, minutes < 0 && !bright ? kFaint : color, minutes);
     }
     if (chosen >= 0 && !editor.dragging) {
-        const ImVec2 center(std::round(placed.cross), std::round(middle));
-        const bool lit = near == kCrossPressed && !touching();
+        const ImVec2 note(std::round(note_x), std::round(middle)), center(std::round(cross_x), note.y);
+        const bool on = sound_panel.open || (near == kSoundPressed && !touching()), lit = near == kCrossPressed && !touching();
+        list->AddCircleFilled(note, kCross / 2 + 1, on ? kAccent : kSurface, 32);
+        list->AddCircle(note, kCross / 2 + 1, kAccent, 32);
+        draw_note(list, note, on ? kInk : kAccent);
         list->AddCircleFilled(center, kCross / 2 - 1, kSurface, 24);
         list->AddCircle(center, kCross / 2 - 1, lit ? kText : kFaint, 24);
         for (const float side : {-1.0f, 1.0f}) list->AddLine(ImVec2(center.x - 3.5f, center.y - 3.5f * side), ImVec2(center.x + 3.5f, center.y + 3.5f * side), kText, 1.5f);
@@ -1226,6 +1266,7 @@ void show_open_marks(ImDrawList* list, const RowTimes& row, float left, float ri
     ImGui::SetMouseCursor(near == editor.chosen ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_Hand);
     if (active) return;
     if (near == kCrossPressed) return tooltip("Alarmı kaldır", {});
+    if (near == kSoundPressed) return tooltip("Alarm sesi", {{"Seçili", sound_title(alarms.sound(prayer, AlarmEdge(editor.chosen)).name)}});
     if (const int minutes = alarms.at(prayer, AlarmEdge(near)); near != editor.chosen) {
         for (const AlarmPoint& point : points) {
             if (int(point.edge) == near) tooltip(alarm_name(prayer, point.edge), minutes < 0 ? std::vector<Row>{} : std::vector<Row>{{"Çalar", clock_text(point.span.at(minutes))}});
@@ -1305,7 +1346,7 @@ void show_prayers(ImDrawList* list, ImVec2 corner, float width) {
     const bool rows_only = layout.columns == 1;  // liste: ad solda, saat sağda
     // Alarm kurulan vakit listede yerinde uzar, öbürleri biraz kısalır; şeritte bütün hücrelerin yerini alır.
     const float whole = layout.cell * 6 / layout.columns;
-    if (editor.prayer >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (editor.prayer >= 0 && !sound_panel.open && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         if (mouse.x < corner.x || mouse.x > corner.x + width || mouse.y < corner.y - 8 || mouse.y > corner.y + whole + 8) editor.prayer = -1;
     }
@@ -1721,6 +1762,235 @@ void show_settings() {
     if (!(next == wanted.method)) choose_method(next);
 }
 
+// --- Alarm sesi ---
+
+void play_sound(const std::string& name) {
+    sound_panel.playing = name, sound_panel.error.clear();
+    if (sound_host.play_sound) sound_host.play_sound(name);
+}
+
+void browse(const std::filesystem::path& folder) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> folders, files;
+    std::error_code error;
+    for (fs::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error)) {
+        std::error_code unreadable;
+        if (entry->path().filename().string()[0] == '.') continue;
+        if (entry->is_directory(unreadable)) folders.push_back(entry->path());
+        else if (sound_like(entry->path())) files.push_back(entry->path());
+    }
+    if (error) {
+        sound_panel.error = "Bu klasör açılamadı";
+        return;
+    }
+    std::sort(folders.begin(), folders.end()), std::sort(files.begin(), files.end());
+    sound_panel.folder = folder, sound_panel.folders = std::move(folders), sound_panel.files = std::move(files);
+    sound_panel.browsing = true, sound_panel.scroll = 0, sound_panel.error.clear();
+}
+
+// Dosya seçildi: kopyalanır, alarmın sesi olur ve dinletilir.
+void take_sound(const PickedSound& picked) {
+    sound_panel.picking = false;
+    if (!picked.file.empty()) {
+        if (const std::string name = add_sound(settings_folder, picked.file, picked.title); !name.empty()) {
+            alarms.sound(sound_panel.prayer, sound_panel.edge).name = name;
+            save_alarm_settings();
+            sound_panel.own = own_sounds(settings_folder), sound_panel.browsing = false, sound_panel.scroll = 1e6f;
+            return play_sound(name);
+        }
+    }
+    sound_panel.error = picked.file.empty() ? picked.error : "Dosya kopyalanamadı";
+}
+
+// Eklenen ses silinir; onu kullanan alarmlar ilk hazır sese döner.
+void forget_sound(const std::string& name) {
+    if (sound_panel.playing == name) play_sound("");
+    sound_panel.error.clear();
+    remove_sound(settings_folder, name);
+    auto change = [&](Sound& sound) { if (sound.name == name) sound.name = kUsualSound; };
+    for (auto& prayer : alarms.sounds) for (Sound& sound : prayer) change(sound);
+    if (alarms.common) change(*alarms.common);
+    save_alarm_settings();
+    sound_panel.own = own_sounds(settings_folder);
+}
+
+void draw_cross(ImDrawList* list, ImVec2 center, float size, ImU32 color) {
+    for (const float side : {-1.0f, 1.0f}) list->AddLine(ImVec2(center.x - size, center.y - size * side), ImVec2(center.x + size, center.y + size * side), color, 1.6f);
+}
+
+constexpr float kSoundRow = 40, kSoundHead = 54, kSoundFoot = 92;
+
+// Panelin kayan kısmı; `y` satırların başladığı yer. Bittiği yeri döner.
+float show_sounds(ImDrawList* list, float x, float right, float y) {
+    SoundPanel& panel = sound_panel;
+    Sound& chosen = alarms.sound(panel.prayer, panel.edge);
+    auto heading = [&](const char* name) { text(list, fonts.small, ImVec2(x, y), kAccent, name), y += 24; };
+    // Boş yere değil, satıra basıldıysa ve liste parmakla kaymadıysa true.
+    auto pressed = [&](const char* name, float left, float width, bool& hovered) { return tap_area(name, ImVec2(left, y), ImVec2(width, kSoundRow - 2), hovered) && !panel.moved; };
+    auto row = [&](const std::string& name) {
+        ImGui::PushID(name.c_str());
+        const bool on = chosen.name == name, playing = panel.playing == name, own = on && name.find(':') != std::string::npos;
+        const float middle = y + kSoundRow / 2 - 1, tools = own ? 80 : 44;
+        bool hovered, lit, crossed = false;
+        if (pressed("sec", x - 8, right - x + 16 - tools, hovered) && !on) chosen.name = name, panel.error.clear(), save_alarm_settings();
+        if (pressed("dinle", right - 36, 44, lit)) play_sound(playing ? "" : name);
+        const bool gone = own && pressed("sil", right - 72, 36, crossed);
+        if (on || hovered) list->AddRectFilled(ImVec2(x - 8, y), ImVec2(right + 8, y + kSoundRow - 2), kHover, 8);
+        list->AddCircle(ImVec2(x + 8, middle), 7, on ? kAccent : kFaint, 24, 1.6f);
+        if (on) list->AddCircleFilled(ImVec2(x + 8, middle), 3.6f, kAccent, 16);
+        text(list, fonts.body, ImVec2(x + 28, middle - fonts.body->FontSize / 2), on ? kText : kDim, fit(fonts.body, sound_title(name), right - x - 28 - tools));
+        const ImVec2 play(right - 13, middle);
+        list->AddCircle(play, 13, playing || lit ? kAccent : kFaint, 32, 1.3f);
+        if (playing) for (const float side : {-3.0f, 3.0f}) list->AddRectFilled(ImVec2(play.x + side - 1.5f, middle - 5), ImVec2(play.x + side + 1.5f, middle + 5), kAccent);
+        else list->AddTriangleFilled(ImVec2(play.x - 3.5f, middle - 5.5f), ImVec2(play.x + 5.5f, middle), ImVec2(play.x - 3.5f, middle + 5.5f), lit ? kAccent : kText);
+        if (own) draw_cross(list, ImVec2(right - 54, middle), 4, crossed ? kText : kDim);
+        ImGui::PopID();
+        y += kSoundRow;
+        if (gone) forget_sound(std::string(name));
+    };
+    if (panel.browsing) {
+        auto entry = [&](const std::filesystem::path& path, const std::string& name, bool folder) {
+            bool hovered;
+            ImGui::PushID(path.c_str());
+            const bool taken = pressed("ac", x - 8, right - x + 16, hovered);
+            ImGui::PopID();
+            if (hovered) list->AddRectFilled(ImVec2(x - 8, y), ImVec2(right + 8, y + kSoundRow - 2), kHover, 8);
+            const float middle = y + kSoundRow / 2 - 1;
+            if (!folder) draw_note(list, ImVec2(x + 6, middle), kAccent);
+            text(list, fonts.body, ImVec2(x + 22, middle - fonts.body->FontSize / 2), folder ? kDim : kText, fit(fonts.body, name, right - x - 44));
+            if (folder) chevron(list, ImVec2(right - 6, middle), 1, 0, kFaint);
+            y += kSoundRow;
+            return taken;
+        };
+        const auto folders = panel.folders, files = panel.files;  // seçim listeyi değiştirir
+        const std::filesystem::path here = panel.folder;
+        if (here.has_relative_path() && entry(here.parent_path(), "Üst klasör", true)) return browse(here.parent_path()), y;
+        for (const auto& path : folders) if (entry(path, path.filename().string(), true)) return browse(path), y;
+        for (const auto& path : files) if (entry(path, path.filename().string(), false)) return take_sound({path, path.filename().string(), ""}), y;
+        if (files.empty()) text(list, fonts.small, ImVec2(x, y + 8), kFaint, "Bu klasörde ses dosyası yok"), y += 34;
+        return y;
+    }
+    heading("Hazır sesler");
+    for (const ReadySound& sound : kReadySounds) row(sound.name);
+    y += 8, heading("Kendi seslerim");
+    for (const std::string& name : std::vector<std::string>(panel.own)) row(name);
+    bool hovered;
+    y += 4;
+    if (pressed("ekle", x, right - x, hovered) && !panel.picking) {
+        play_sound(""), panel.press_scroll = panel.scroll;
+        if (sound_host.pick_sound) panel.picking = true, sound_host.pick_sound();
+        else if (std::filesystem::path music = read_environment("HOME") / "Music"; browse(music), !panel.browsing) browse(read_environment("HOME"));
+    }
+    list->AddRect(ImVec2(x, y), ImVec2(right, y + 36), hovered ? kAccent : kFaint, 9);
+    text(list, fonts.body, ImVec2((x + right) / 2, y + 18 - fonts.body->FontSize / 2), hovered ? kAccent : kText, sound_host.pick_sound ? "+  Telefondan ses ekle" : "+  Dosya ekle", 0.5f);
+    return y + 46;
+}
+
+// Seçili alarmın sesi: telefonda alttan çıkan, bilgisayarda satırın yanında duran panel.
+void show_sound_panel() {
+    SoundPanel& panel = sound_panel;
+    if (!panel.open) return;
+    if (!panel.playing.empty() && sound_host.sound_state) {
+        const SoundState state = sound_host.sound_state();
+        if (state == SoundState::Failed) panel.error = "Bu ses çalınamadı";
+        if (state != SoundState::Playing) panel.playing.clear();
+    }
+    if (panel.picking && sound_host.picked_sound) if (const auto picked = sound_host.picked_sound()) take_sound(*picked);
+
+    const ImVec2 display = layout.display;
+    const bool broad = layout.broad();
+    const float rows = panel.browsing ? float(1 + panel.folders.size() + panel.files.size()) * kSoundRow + 34 : 24 + 4 * kSoundRow + 32 + float(panel.own.size()) * kSoundRow + 50;
+    const float foot = panel.browsing ? 14 : kSoundFoot, margin = broad ? 20 : 0;
+    const float width = broad ? 372 : std::min(display.x, 440.0f), height = std::min({kSoundHead + rows + foot, broad ? 560.0f : display.y, display.y - 2 * margin});
+    const ImVec2 low = broad ? ImVec2(panel.beside, std::clamp(panel.level - 120, margin, display.y - margin - height)) : ImVec2(std::floor((display.x - width) / 2), std::floor(display.y - height));
+    const ImVec2 high(low.x + width, low.y + height);
+    if (!ImGui::IsPopupOpen("ses")) {
+        if (panel.shown) {  // dışına basıldı: kapandı
+            if (!panel.playing.empty()) play_sound("");
+            panel = {}, editor.touched = ImGui::GetTime(), forget_touch();
+            return;
+        }
+        ImGui::OpenPopup("ses");
+    }
+    ImGui::SetNextWindowPos(low), ImGui::SetNextWindowSize(ImVec2(width, std::ceil(height)));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, 0);
+    if (ImGui::BeginPopup("ses", ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImDrawList* const list = ImGui::GetWindowDrawList();
+        const float x = low.x + 20, right = high.x - 20;
+        list->PushClipRectFullScreen();
+        if (!broad) list->AddRectFilled(ImVec2(0, 0), display, IM_COL32(0, 0, 0, 140));
+        list->AddRectFilled(low, ImVec2(high.x, high.y + (broad ? 0 : 20)), kSurface, 14);
+        list->AddRect(low, ImVec2(high.x, high.y + (broad ? 0 : 20)), kLine, 14);
+        list->PopClipRect();
+
+        // Kayan liste
+        const float top = low.y + kSoundHead - 4, bottom = high.y - foot;
+        const ImGuiIO& io = ImGui::GetIO();
+        const bool inside = io.MousePos.x > low.x && io.MousePos.x < high.x && io.MousePos.y > top && io.MousePos.y < bottom;
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) panel.pressed = inside, panel.moved = false, panel.press_y = io.MousePos.y, panel.press_scroll = panel.scroll;
+        if (panel.pressed && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            if (std::fabs(io.MousePos.y - panel.press_y) > 8) panel.moved = true;
+            if (panel.moved) panel.scroll = panel.press_scroll + panel.press_y - io.MousePos.y;
+        }
+        if (inside) panel.scroll -= io.MouseWheel * kSoundRow;
+        const float most = std::max(0.0f, rows - (bottom - top) + 4);
+        panel.scroll = std::clamp(panel.scroll, 0.0f, most);
+        ImGui::PushClipRect(ImVec2(low.x, top), ImVec2(high.x, bottom), true);
+        show_sounds(list, x, right, std::floor(top + 4 - panel.scroll));
+        ImGui::PopClipRect();
+        if (most > 0) {
+            const float whole = bottom - top - 8, bar = std::max(24.0f, whole * (bottom - top) / rows), from = top + 4 + (whole - bar) * std::min(1.0f, panel.scroll / most);
+            list->AddRectFilled(ImVec2(high.x - 7, from), ImVec2(high.x - 4, from + bar), kFaint, 1.5f);
+        }
+
+        // Başlık
+        bool hovered;
+        const float middle = low.y + 28;
+        if (panel.browsing) {
+            if (tap_area("geri", ImVec2(low.x, low.y), ImVec2(44, 50), hovered)) panel.browsing = false, panel.scroll = 1e6f, panel.error.clear();
+            chevron(list, ImVec2(x + 5, middle), -1, 0, hovered ? kAccent : kText);
+        } else {
+            draw_note(list, ImVec2(x + 8, middle), kAccent);
+        }
+        const std::string title = panel.browsing ? panel.folder.filename().string() : "Alarm sesi";
+        text(list, fonts.body, ImVec2(x + 24, middle - fonts.body->FontSize / 2), kText, fit(fonts.body, title, 160));
+        const std::string note = !panel.error.empty() ? panel.error : panel.browsing ? "" : alarm_text(panel.prayer, panel.edge, std::max(0, alarms.at(panel.prayer, panel.edge)));
+        const float from = x + 24 + std::min(160.0f, text_width(fonts.body, title)) + 12;
+        text(list, fonts.small, ImVec2(right - 26, middle - fonts.small->FontSize / 2), panel.error.empty() ? kDim : kKerahat, fit(fonts.small, note, right - 26 - from), 1);
+        const bool close = tap_area("kapat", ImVec2(right - 22, low.y), ImVec2(42, 50), hovered) || close_popup;
+        draw_cross(list, ImVec2(right - 5, middle), 5, hovered ? kAccent : kDim);
+
+        if (!panel.browsing) {
+            float y = bottom + 6;
+            hairline(list, ImVec2(x, y), ImVec2(right, y)), y += 8;
+            auto toggle = [&](const char* name, bool on) {
+                const bool pressed = tap_area(name, ImVec2(x - 8, y), ImVec2(right - x + 16, 34), hovered);
+                if (hovered) list->AddRectFilled(ImVec2(x - 8, y), ImVec2(right + 8, y + 34), kHover, 8);
+                text(list, fonts.body, ImVec2(x, y + 17 - fonts.body->FontSize / 2), kText, name);
+                list->AddRectFilled(ImVec2(right - 40, y + 6), ImVec2(right, y + 28), on ? kAccent : kFaint, 11);
+                list->AddCircleFilled(ImVec2(on ? right - 11 : right - 29, y + 17), 8, on ? kInk : kText, 24);
+                y += 36;
+                return pressed;
+            };
+            Sound& chosen = alarms.sound(panel.prayer, panel.edge);
+            if (toggle("Kapatana kadar çalsın", chosen.endless)) chosen.endless = !chosen.endless, save_alarm_settings();
+            if (toggle("Bütün alarmlarda bu ses", alarms.common.has_value())) {
+                const Sound sound = alarms.sound(panel.prayer, panel.edge);
+                if (alarms.common) alarms.common.reset(), alarms.sound(panel.prayer, panel.edge) = sound;  // öbürleri kendi sesine döner
+                else alarms.common = sound;
+                save_alarm_settings();
+            }
+        }
+        if (close) ImGui::CloseCurrentPopup();
+        panel.shown = true;
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+}
+
 // Ayar simgesi: üç kaydırma çubuğu
 void draw_sliders(ImDrawList* list, ImVec2 middle, ImU32 color) {
     for (int i = 0; i < 3; ++i) {
@@ -1783,6 +2053,7 @@ void show_column(MapView& map) {
     show_prayers(list, ImVec2(layout.edge - layout.inset, layout.rows), layout.column + 2 * layout.inset);
     show_place(list, map, ImVec2(layout.edge - 10, layout.place), ImVec2(layout.column + 20, layout.roomy ? 96 : 86));
     show_method(list, ImVec2(layout.edge - 10, display.y - layout.top - 28));
+    show_sound_panel();
     ImGui::End();
     if (mode != Mode::Sky || layout.cards == 0) return;
     begin_panel("bilgiler", ImVec2(layout.divider + 1, layout.panel), ImVec2(display.x - layout.divider - 1, display.y - layout.panel));
@@ -1816,6 +2087,7 @@ void show_strip(MapView& map) {
         next += layout.cell * 6 / layout.columns + list_growth;
         if (layout.cards > 0) show_cards(list, ImVec2(kMargin, next + 4), width);
     }
+    show_sound_panel();
     ImGui::End();
 }
 
@@ -2078,6 +2350,7 @@ struct App::Data {
 App::App(Host host) : host_(std::move(host)) {
     settings_folder = host_.settings;
     alarms_changed = host_.alarms_changed, alarm_warning = host_.alarm_warning;
+    sound_host = host_;
     alarms = load_alarms(settings_folder);
     set_style();
     load_fonts(host_.font, host_.density, host_.large_type);
@@ -2092,7 +2365,7 @@ App::App(Host host) : host_(std::move(host)) {
 
 App::~App() {  // Android aynı süreçte yeniden başlatabilir
     mode = Mode::Sky, live = true, show_periods = false, calendar_open = settings_open = close_popup = eclipse_open = false;
-    clear_search(), search_opened = false, first_run = false, editor = {};
+    clear_search(), search_opened = false, first_run = false, editor = {}, sound_panel = {}, sound_host = {};
     stage.forget();
 }
 
@@ -2113,6 +2386,7 @@ void App::lose_graphics() {
 }
 
 void App::hide() {
+    if (!sound_panel.playing.empty()) play_sound("");
     if (ready_) data_->map.release();
 }
 
@@ -2148,7 +2422,8 @@ void App::set_search_text(const std::string& text) {
 void App::stop_typing() { ImGui::ClearActiveID(); }
 
 bool App::back() {
-    if (calendar_open || settings_open) return close_popup = true;
+    if (sound_panel.browsing) return sound_panel.browsing = false, true;
+    if (calendar_open || settings_open || sound_panel.open) return close_popup = true;
     if (editor.prayer >= 0) return editor.prayer = -1, true;
     if (ready_ && mode == Mode::Sky && eclipse_open) return eclipse_open = false, true;
     if (!ready_ || mode != Mode::Select) return false;
@@ -2159,6 +2434,7 @@ bool App::back() {
 double App::wait() {
     if (!ready_) return 0.05;
     // Boştayken yalnız saniye değişince çizilir.
+    if (busy_ <= 0 && sound_panel.open && (sound_panel.picking || !sound_panel.playing.empty())) return 0.2;  // bitince görünsün
     if (editor.chosen >= 0 && busy_ <= 0) {  // seçim kendiliğinden kalkar
         const double left = editor.touched + kChosenTime - ImGui::GetTime();
         if (left <= 0) return 0;

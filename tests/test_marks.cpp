@@ -12,8 +12,8 @@ void check_placed(const std::vector<AlarmMark>& marks, int chosen, float cross, 
     std::vector<std::pair<float, float>> boxes;
     for (std::size_t i = 0; i < marks.size(); ++i) boxes.push_back({placed.centers[i] - marks[i].width / 2, placed.centers[i] + marks[i].width / 2});
     if (chosen >= 0 && cross > 0) {
-        boxes.push_back({placed.cross - cross / 2, placed.cross + cross / 2});
-        const float away = std::fabs(placed.cross - placed.centers[std::size_t(chosen)]);
+        boxes.push_back({placed.tools - cross / 2, placed.tools + cross / 2});
+        const float away = std::fabs(placed.tools - placed.centers[std::size_t(chosen)]);
         check(std::fabs(away - (cross / 2 + kMarkGap + marks[std::size_t(chosen)].width / 2)) < 0.02f, "%s: düğme lalenin yanında değil (%.1f)", what, away);
     }
     std::sort(boxes.begin(), boxes.end());
@@ -50,7 +50,7 @@ void test_open(float width, int limit) {
                             std::vector<AlarmMark> marks = {{enter_at, kOpenMark}, {exit_at, kOpenMark}};
                             if (kerahat >= 0) marks.push_back({start_at, kOpenMark});
                             if (chosen >= 0) marks[std::size_t(chosen)].width = kChosenMark;
-                            for (const float cross : {0.0f, kCross}) check_placed(marks, chosen, cross, -kMarkOverhang, width + kMarkOverhang, "açık satır");
+                            for (const float cross : {0.0f, kTools}) check_placed(marks, chosen, cross, -kMarkOverhang, width + kMarkOverhang, "açık satır");
                         }
                     }
                 }

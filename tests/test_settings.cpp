@@ -96,6 +96,36 @@ void test_alarms() {
     Alarms expected;
     expected.at(2, AlarmEdge::Exit) = 20, expected.at(3, AlarmEdge::Kerahat) = 90;
     check(!(load_alarms(directory) != expected), "bozuk alarm dosyası");
+    // Ses: her alarmın kendisininki, ortak seçilince hepsinin
+    alarms.sound(0, AlarmEdge::Enter) = {"damla", true}, alarms.sound(5, AlarmEdge::Exit) = {"dosya:sabah = 1.mp3", false};
+    check(save_alarms(directory, alarms) && !(load_alarms(directory) != alarms), "okunan sesler farklı");
+    alarms.common = Sound{"kus", false};
+    const Alarms shared = save_alarms(directory, alarms) ? load_alarms(directory) : Alarms();
+    check(!(shared != alarms) && shared.sound(0, AlarmEdge::Enter) == Sound{"kus", false} && shared.sound(2, AlarmEdge::Exit).name == "kus", "ortak ses");
+    alarms.common.reset(), alarms.sounds = {}, alarms.sound(0, AlarmEdge::Enter) = {"kus", true};
+    Alarms silent = alarms;
+    silent.minutes = Alarms().minutes;
+    check(!silent.any() && save_alarms(directory, silent) && load_alarms(directory).sound(0, AlarmEdge::Enter).name == "kus", "kaldırılan alarmın sesi unutuldu");
+    std::ofstream(directory / "alarm.conf") << "ogle-giris = 5\nogle-giris-ses = dosya:../yer.conf\nogle-cikis = 5\nogle-cikis-ses = yok\nogle-cikis-surekli = 1\n";
+    check(load_alarms(directory).sound(2, AlarmEdge::Enter) == Sound() && load_alarms(directory).sound(2, AlarmEdge::Exit) == Sound(), "bozuk ses adı");
+    fs::remove_all(directory);
+}
+
+void test_sounds() {
+    const fs::path directory = fs::temp_directory_path() / ("vakit-ses-" + std::to_string(std::random_device{}()));
+    fs::create_directories(directory);
+    for (const ReadySound& sound : kReadySounds) check(known_sound(sound.name) && fs::file_size(fs::path("data") / sound_file(directory, sound.name)) > 1000, "%s", sound.name);
+    check(own_sounds(directory).empty(), "eklenmeden ses var");
+    std::ofstream(directory / "kaynak.mp3") << "ses";
+    const std::string first = add_sound(directory, directory / "kaynak.mp3", "sabah ezanı.mp3"), second = add_sound(directory, directory / "kaynak.mp3", "sabah ezanı.mp3");
+    check(first == "dosya:sabah ezanı.mp3" && second == "dosya:sabah ezanı 2.mp3" && own_sounds(directory).size() == 2, "'%s' '%s'", first.c_str(), second.c_str());
+    check(sound_title(second) == "sabah ezanı 2.mp3" && sound_file(directory, second).is_absolute(), "eklenen sesin yolu");
+    const std::string odd = add_sound(directory, directory / "kaynak.mp3", "../\n🔥/yol.mp3");
+    check(known_sound(odd) && sound_file(directory, odd).parent_path() == directory / "sesler", "klasörün dışına yazan ad: '%s'", odd.c_str());
+    check(add_sound(directory, directory / "yok.mp3", "yok.mp3").empty() && own_sounds(directory).size() == 3, "olmayan dosya eklendi");
+    remove_sound(directory, first), remove_sound(directory, "damla"), remove_sound(directory, "dosya:../kaynak.mp3");
+    check(own_sounds(directory).size() == 2 && fs::exists(directory / "kaynak.mp3") && sound_file(directory, first) == kReadySounds[0].file, "silinen ses");
+    check(sound_like("a.MP3") && !sound_like("a.txt") && !sound_like("mp3"), "ses dosyası uzantısı");
     fs::remove_all(directory);
 }
 
@@ -105,5 +135,6 @@ int main() {
     test_directory();
     test_file();
     test_alarms();
+    test_sounds();
     return report("test_settings");
 }

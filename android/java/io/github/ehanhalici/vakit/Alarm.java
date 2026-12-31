@@ -26,7 +26,9 @@ public final class Alarm extends BroadcastReceiver {
         System.loadLibrary("vakit");
     }
 
-    private static final String CHANNEL = "vakit";
+    private static final String CHANNEL = "alarm";       // sessizdir, sesi Ringer çalar
+    private static final String OLD_CHANNEL = "vakit";   // 1.6 ve öncesi: telefonun bildirim sesi
+    private static final String DISMISS = "kapat";
     // Son çalan ve kurulu alarmın anı, saniye; kurulu olan telefon açıkken çalmadan geçti
     private static final String LAST = "last", NEXT = "next", BLOCKED = "blocked";
     private static final long LATE = 600;  // bundan geç kalan alarm çalmaz (src/alarm.hpp, kLateRing)
@@ -35,6 +37,10 @@ public final class Alarm extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (DISMISS.equals(intent.getAction())) {
+            Ringer.dismiss(context);
+            return;
+        }
         if (intent.getAction() == null) saved(context).edit().putBoolean(BLOCKED, false).apply();  // alarmın kendisi
         update(context, false);
     }
@@ -95,18 +101,26 @@ public final class Alarm extends BroadcastReceiver {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(CHANNEL, context.getString(R.string.alarms), NotificationManager.IMPORTANCE_HIGH);
         channel.enableVibration(true);
+        channel.setSound(null, null);
         manager.createNotificationChannel(channel);
+        manager.deleteNotificationChannel(OLD_CHANNEL);
+        if (obstacle(context) == 1) return;  // bildirimi kapalı: susturulamayacak bir ses başlamasın
+        boolean endless = ring[4].equals("1");
+        PendingIntent dismiss = PendingIntent.getBroadcast(context, 1, new Intent(context, Alarm.class).setAction(DISMISS), PendingIntent.FLAG_IMMUTABLE);
         Intent open = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        manager.notify(1, new Notification.Builder(context, CHANNEL)  // yenisi eskisinin yerini alır
+        Notification.Builder notice = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.lale)
                 .setColor(context.getColor(R.color.accent))
                 .setContentTitle(ring[1])
                 .setContentText(ring[2])
                 .setWhen(Long.parseLong(ring[0]) * 1000)
                 .setShowWhen(true)
-                .setCategory(Notification.CATEGORY_REMINDER)
+                .setCategory(endless ? Notification.CATEGORY_ALARM : Notification.CATEGORY_REMINDER)
+                .setDeleteIntent(dismiss)
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
-                .build());
+                .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE));
+        if (endless) notice.addAction(new Notification.Action.Builder(null, context.getString(R.string.dismiss), dismiss).build());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) notice.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        Ringer.ring(context, ring[3], endless, notice.build());
     }
 }

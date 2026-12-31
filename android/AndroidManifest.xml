@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
 
@@ -38,6 +41,9 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Alarmın sesi; Android kesin zamanlı alarm izni olan uygulamaya bu türü verir -->
+        <service android:name=".Ringer" android:exported="false" android:foregroundServiceType="systemExempted" />
 
         <!-- Ana ekran widget'ları (Widget.java) -->
         <receiver android:name=".Widget$Clock" android:exported="false" android:label="@string/widget_clock">

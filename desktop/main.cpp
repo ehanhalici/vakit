@@ -25,6 +25,7 @@
 #include "../ui/lale.hpp"
 #include "../ui/text.hpp"
 #include "alarm.hpp"
+#include "sound.hpp"
 
 namespace {
 
@@ -213,6 +214,14 @@ void run(GLFWwindow* window) {
     host.density = screen_scale(window);
     host.large_type = true;
     host.gl = glfwGetProcAddress;
+    Speaker speaker;
+    host.play_sound = [&speaker, folder = host.settings](const std::string& name) {
+        std::error_code error;
+        const std::filesystem::path data = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "data";
+        if (name.empty()) speaker.stop();
+        else speaker.play(data / vakit::sound_file(folder, name), vakit::kOnceSeconds, false);
+    };
+    host.sound_state = [&speaker] { return SoundState(speaker.state()); };
     host.alarms_changed = [folder = host.settings] { keep_watch(folder, true); };
     keep_watch(host.settings, false);
     App app(host);
@@ -243,6 +252,7 @@ void run(GLFWwindow* window) {
 // `./main 390x844` o boyutta sabit bir pencere açar; telefon yerleşimlerini denemek için.
 int main(int count, char** arguments) {
     if (count > 1 && std::string_view(arguments[1]) == "--bekci") return watch_alarms(vakit::config_directory(), count > 2);
+    if (count == 5 && std::string_view(arguments[1]) == "--cal") return play_file(arguments[2], std::atof(arguments[3]), std::string_view(arguments[4]) == "surekli");
     const bool notice = count == 4 && std::string_view(arguments[1]) == "--haber";
     int width = 1360, height = 860;
     const bool fixed = count > 1;

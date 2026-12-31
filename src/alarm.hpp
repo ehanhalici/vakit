@@ -21,10 +21,12 @@ struct AlarmSpan {
 std::optional<AlarmSpan> alarm_span(const PrayerTimes& day, const std::optional<PrayerTimes>& tomorrow, int prayer, AlarmEdge edge);
 
 std::string minutes_text(int minutes);  // "25 dk", "4 sa", "1 sa 30 dk"
+std::string alarm_text(int prayer, AlarmEdge edge, int minutes);  // "Öğlenin çıkmasına 20 dk", "Akşam vakti girdi"
 
 struct Ring {
     double time;
     std::string title, detail;  // "Öğlenin çıkmasına 20 dk", "İkindi 15:28 · İstanbul"
+    Sound sound;                // birleşenlerden biri kapatılana kadar çalıyorsa bu da öyle çalar
 };
 // `after`dan sonra çalacak ilk alarm. Aynı ana düşenler tek yazıda birleşir. Alarm yoksa veya önümüzdeki bir yılda
 // çalmayacaksa boş.

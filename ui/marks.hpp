@@ -6,6 +6,7 @@
 
 // Lalelerin ve düğmenin genişliği, dp. Lalenin boyu genişliğinin kLaleRatio katıdır; en darına "4:05" sığar.
 constexpr float kClosedMark = 25, kOpenMark = 26, kChosenMark = 30, kCross = 22;
+constexpr float kTools = 2 * kCross + 6;  // seçili lalenin yanındaki iki düğme: sesi seçme ve kaldırma
 constexpr float kLaleRatio = 1.3f;
 constexpr float kClosedLead = 24;  // kapalı satırda, girişin alarmı için çubuğun solundaki noktalı yer; süresi ne olursa olsun
 constexpr float kMarkGap = 4, kMarkOverhang = 14, kCellOverhang = 9;  // aralarındaki en az boşluk; çubuğun ucundan taşabilecekleri pay, listede ve yan yana hücrelerde
@@ -20,10 +21,10 @@ struct AlarmMark {
 
 struct Marks {
     std::vector<float> centers;  // lalelerin ortası, verilen sırayla
-    float cross = 0;             // kaldırma düğmesinin ortası; yalnız istendiyse
+    float tools = 0;             // düğmelerin yerinin ortası; yalnız istendiyse
 };
 
-// Laleler ve düğme birbirine `gap`tan fazla yaklaşmaz, [low, high] dışına taşmaz. Alarmlar yakınsa laleler yana kayar;
-// seçili olan (`chosen`, yoksa -1) en az kayar, çünkü parmak onun üstündedir. `cross` genişliği sıfır değilse
-// düğme seçili lalenin sağına, orada yer yoksa soluna konur.
-Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float cross, float low, float high, float gap);
+// Laleler ve düğmeler birbirine `gap`tan fazla yaklaşmaz, [low, high] dışına taşmaz. Alarmlar yakınsa laleler yana kayar;
+// seçili olan (`chosen`, yoksa -1) en az kayar, çünkü parmak onun üstündedir. `tools` genişliği sıfır değilse
+// düğmeler seçili lalenin sağına, orada yer yoksa soluna konur.
+Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float tools, float low, float high, float gap);

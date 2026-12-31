@@ -8,9 +8,11 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
@@ -20,6 +22,7 @@
 
 #include "../src/settings.hpp"
 #include "../ui/app.hpp"
+#include "asset.hpp"
 #include "imgui.h"
 #include "imgui_impl_opengl3.h"
 
@@ -104,6 +107,9 @@ private:
 };
 
 std::atomic<int> alarm_obstacle{0};  // Alarm.obstacle
+std::atomic<int> sound_state{0};     // SoundState
+std::mutex picked_mutex;
+std::optional<PickedSound> picked_sound;  // MainActivity.soundPicked
 
 class Program {
 public:
@@ -124,11 +130,18 @@ public:
         host.gl = eglGetProcAddress;
         android->activity->vm->AttachCurrentThread(&java_, nullptr);
         host.alarms_changed = [this, folder = host.settings] {
-            const jobject activity = android_->activity->javaGameActivity;
-            const jclass type = java_->GetObjectClass(activity);
-            java_->CallVoidMethod(activity, java_->GetMethodID(type, "alarmsChanged", "(Z)V"), jboolean(vakit::load_alarms(folder).any()));
-            if (java_->ExceptionCheck()) java_->ExceptionDescribe(), java_->ExceptionClear();
-            java_->DeleteLocalRef(type);
+            call("alarmsChanged", "(Z)V", jboolean(vakit::load_alarms(folder).any()));
+        };
+        host.play_sound = [this, folder = host.settings](const std::string& name) {
+            const jstring file = name.empty() ? nullptr : java_->NewStringUTF(vakit::sound_file(folder, name).c_str());
+            call("playSound", "(Ljava/lang/String;)V", file);
+            if (file) java_->DeleteLocalRef(file);
+        };
+        host.sound_state = [] { return SoundState(sound_state.load()); };
+        host.pick_sound = [this] { call("pickSound", "()V"); };
+        host.picked_sound = [] {
+            const std::lock_guard<std::mutex> lock(picked_mutex);
+            return std::exchange(picked_sound, std::nullopt);
         };
         host.alarm_warning = []() -> const char* {
             static const char* const texts[] = {nullptr, "bildirim izni kapalı", "alarm izni kapalı", "otomatik başlatma kapalı"};
@@ -163,6 +176,16 @@ public:
     }
 
 private:
+    // MainActivity'nin değer dönmeyen işlevini çağırır.
+    template <class... Values>
+    void call(const char* name, const char* signature, Values... values) {
+        const jobject activity = android_->activity->javaGameActivity;
+        const jclass type = java_->GetObjectClass(activity);
+        java_->CallVoidMethod(activity, java_->GetMethodID(type, name, signature), values...);
+        if (java_->ExceptionCheck()) java_->ExceptionDescribe(), java_->ExceptionClear();
+        java_->DeleteLocalRef(type);
+    }
+
     // En çok `wait` saniye bekler (-1: süresiz); olay geldiyse true.
     bool poll(double wait) {
         bool event = false;
@@ -341,6 +364,15 @@ private:
 
 extern "C" JNIEXPORT void JNICALL Java_io_github_ehanhalici_vakit_MainActivity_setAlarmObstacle(JNIEnv*, jclass, jint obstacle) {
     alarm_obstacle = obstacle >= 0 && obstacle <= 3 ? obstacle : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_io_github_ehanhalici_vakit_MainActivity_setSoundState(JNIEnv*, jclass, jint state) {
+    sound_state = state >= 0 && state <= 2 ? state : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_io_github_ehanhalici_vakit_MainActivity_soundPicked(JNIEnv* env, jclass, jstring file, jstring title, jstring error) {
+    const std::lock_guard<std::mutex> lock(picked_mutex);
+    picked_sound = PickedSound{text_of(env, file), text_of(env, title), text_of(env, error)};
 }
 
 void android_main(android_app* android) {

@@ -58,8 +58,13 @@ void test_texts(const std::string& zones) {
 
     Alarms both;  // aynı an: çıkan ile giren tek yazı, başka bir alarm ona eklenir
     both.at(2, AlarmEdge::Exit) = 20, both.at(3, AlarmEdge::Enter) = 20;
+    both.sound(2, AlarmEdge::Exit) = {"damla", true}, both.sound(3, AlarmEdge::Enter) = {"kus", false};
     auto ring = next_ring(kIstanbul, zone, both, at(date, 14, 0, 10800));
     check(ring && ring->title == "İkindiye 20 dk", "birleşen: %s", ring ? ring->title.c_str() : "");
+    check(ring && ring->sound == Sound{"kus", true}, "birleşenin sesi: %s", ring ? ring->sound.name.c_str() : "");
+    both.common = Sound{"yukselen", false};
+    ring = next_ring(kIstanbul, zone, both, at(date, 14, 0, 10800));
+    check(ring && ring->sound == Sound{"yukselen", false}, "ortak ses: %s", ring ? ring->sound.name.c_str() : "");
     both = one(3, AlarmEdge::Kerahat, 0), both.at(3, AlarmEdge::Exit) = 44;
     ring = next_ring(kIstanbul, zone, both, at(date, 16, 0, 10800));
     check(ring && ring->title == "İkindi kerahati başladı · İkindinin çıkmasına 44 dk", "birleşen: %s", ring ? ring->title.c_str() : "");

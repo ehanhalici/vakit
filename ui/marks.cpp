@@ -44,18 +44,18 @@ std::vector<float> line_up(const std::vector<Box>& boxes, float low, float high,
 
 }  // namespace
 
-Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float cross, float low, float high, float gap) {
+Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float tools, float low, float high, float gap) {
     std::vector<int> order(marks.size());
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return marks[std::size_t(a)].at < marks[std::size_t(b)].at; });
 
-    // Düğme seçili laleyle tek kutu sayılır: sağında veya solunda.
+    // Düğmeler seçili laleyle tek kutu sayılır: sağında veya solunda.
     auto arrange = [&](int side) {
         std::vector<Box> boxes;
         for (int i : order) {
             const AlarmMark& mark = marks[std::size_t(i)];
             const bool joined = i == chosen && side != 0;
-            const float extra = joined ? gap + cross : 0;
+            const float extra = joined ? gap + tools : 0;
             boxes.push_back({mark.at - mark.width / 2 - (side < 0 ? extra : 0), mark.width + extra, i == chosen ? 1000.0f : 1.0f});
         }
         const std::vector<float> lefts = line_up(boxes, low, high, gap);
@@ -64,12 +64,12 @@ Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float cross, 
         for (std::size_t k = 0; k < order.size(); ++k) {
             const AlarmMark& mark = marks[std::size_t(order[k])];
             const bool joined = order[k] == chosen && side != 0;
-            placed.centers[std::size_t(order[k])] = lefts[k] + mark.width / 2 + (joined && side < 0 ? cross + gap : 0);
-            if (joined) placed.cross = side > 0 ? lefts[k] + mark.width + gap + cross / 2 : lefts[k] + cross / 2;
+            placed.centers[std::size_t(order[k])] = lefts[k] + mark.width / 2 + (joined && side < 0 ? tools + gap : 0);
+            if (joined) placed.tools = side > 0 ? lefts[k] + mark.width + gap + tools / 2 : lefts[k] + tools / 2;
         }
         return placed;
     };
-    if (chosen < 0 || cross <= 0) return arrange(0);
+    if (chosen < 0 || tools <= 0) return arrange(0);
     const Marks right = arrange(1), left = arrange(-1);
     auto moved = [&](const Marks& placed) {  // lalelerin toplam kayması; seçilininki daha önemli
         float sum = 0;

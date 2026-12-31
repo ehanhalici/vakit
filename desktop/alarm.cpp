@@ -13,7 +13,6 @@
 #include <vector>
 
 #include <fcntl.h>
-#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -21,8 +20,7 @@
 #endif
 
 #include "../src/alarm.hpp"
-
-extern char** environ;
+#include "sound.hpp"
 
 namespace {
 
@@ -34,15 +32,6 @@ double now() { return std::chrono::duration<double>(std::chrono::system_clock::n
 fs::path program() {
     std::error_code error;
     return fs::read_symlink("/proc/self/exe", error);
-}
-
-// Programı başlatır; bulunamazsa 0.
-pid_t start(std::vector<std::string> command) {
-    std::vector<char*> arguments;
-    for (std::string& argument : command) arguments.push_back(argument.data());
-    arguments.push_back(nullptr);
-    pid_t child = 0;
-    return posix_spawnp(&child, arguments[0], nullptr, nullptr, arguments.data(), environ) == 0 ? child : 0;
 }
 
 bool succeeded(pid_t child) {
@@ -114,19 +103,36 @@ private:
     bool held_ = false;
 };
 
-void tell(const Ring& ring, const fs::path& path) {
+// Alarmı çalar ve yazar; ses bitince döner. Kapatılana kadar çalan alarm haber kapatılınca veya `longest` saniye sonra susar.
+void tell(const Ring& ring, const fs::path& path, const fs::path& settings, double longest) {
     static pid_t window = 0;
-    pid_t sound = 0;
-    const std::string file = path.parent_path() / "data/alarm.wav";
-    for (const char* const player : {"pw-play", "paplay", "aplay"}) {
-        sound = start({player, file});
-        if (sound != 0) break;
-    }
+    const bool endless = ring.sound.endless;
+    Speaker speaker;
+    speaker.play(path.parent_path() / "data" / sound_file(settings, ring.sound.name), endless ? longest : kOnceSeconds, endless);
     if (window != 0) kill(window, SIGTERM), waitpid(window, nullptr, 0), window = 0;  // görülmeyen eski haber
-    if (!succeeded(start({"notify-send", "--app-name=Vakit", "--expire-time=0", ring.title, ring.detail}))) {
-        window = start({path.string(), "--haber", ring.title, ring.detail});
+    auto open_window = [&] { window = start({path.string(), "--haber", ring.title, ring.detail}); };
+    std::vector<std::string> notice = {"notify-send", "--app-name=Vakit", "--expire-time=0", ring.title, ring.detail};
+    if (!endless) {
+        if (!succeeded(start(notice))) open_window();
+        while (speaker.state() == Speaker::State::Playing) usleep(100000);
+        return;
     }
-    if (sound != 0) waitpid(sound, nullptr, 0);
+    notice.insert(notice.begin() + 1, {"--urgency=critical", "--action=kapat=Kapat"});  // --action: haber kapanana kadar bekler
+    pid_t waiting = start(notice);
+    if (waiting == 0) open_window();
+    while (speaker.state() == Speaker::State::Playing) {
+        int status = 0;
+        if (waiting != 0 && waitpid(waiting, &status, WNOHANG) == waiting) {
+            waiting = 0;
+            if (WIFEXITED(status) && WEXITSTATUS(status) == 0) return;
+            open_window();  // bildirim gösteren program yok
+        } else if (window != 0 && waitpid(window, &status, WNOHANG) == window) {
+            window = 0;
+            return;
+        }
+        usleep(100000);
+    }
+    if (waiting != 0) kill(waiting, SIGTERM), waitpid(waiting, nullptr, 0);  // haber ekranda kalır
 }
 
 // Bekçiyi başlatan oturum kapandıysa çalmanın anlamı yoktur; yeni oturum kendi bekçisini başlatır.
@@ -179,7 +185,10 @@ int watch_alarms(const fs::path& settings, bool fresh) {
         if (const double time = now(); time >= ring->time) {
             after = ring->time, lock.set_last(after);
             if (session_ended()) return 0;
-            if (time - ring->time <= kLateRing) tell(*ring, path);
+            if (time - ring->time <= kLateRing) {
+                const auto next = next_ring(*place, zones.find(place->zone), alarms, after);  // sıradaki alarm bunu susturur
+                tell(*ring, path, settings, std::clamp(next ? next->time - time : kEndlessSeconds, 1.0, kEndlessSeconds));
+            }
             else after = std::max(after, time - kLateRing);
             continue;
         }
