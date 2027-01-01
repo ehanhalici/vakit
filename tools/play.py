@@ -329,7 +329,7 @@ def play(window, seed, end, resize):
         time.sleep(between(0.05, 0.3))
         window.click(between(50, 390), between(400, 780))
 
-    def alarm():  # bir vaktin satırını açar, lalelere basar ve sürükler
+    def alarm():  # bir vaktin satırını açar, işaretlere basar ve sürükler
         window.click(between(45, 425), between(250, 680))
         for _ in range(pick([1, 3, 6])):
             time.sleep(between(0, 0.2))

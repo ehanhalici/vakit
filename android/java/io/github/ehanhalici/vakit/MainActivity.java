@@ -101,13 +101,23 @@ public final class MainActivity extends GameActivity {
 
     private static native void soundsListed(String[] titles, String[] addresses);
 
+    private static int previews = 0;  // dinletilen kaçıncı ses
+
     /** Sesi dinletir; `file` null ise susturur. */
     @Keep
     void playSound(String file) {
-        Ringer.stop();
-        if (file == null) return;
-        setSoundState(1);
-        if (!Ringer.preview(getApplicationContext(), file, () -> setSoundState(0))) setSoundState(2);
+        synchronized (MainActivity.class) {
+            int preview = ++previews;
+            Ringer.stop();
+            if (file == null) return;
+            setSoundState(1);
+            if (!Ringer.preview(getApplicationContext(), file, () -> previewEnded(preview))) setSoundState(2);
+        }
+    }
+
+    /** Haber ana iş parçacığından, gecikerek gelir; o sırada başka ses başladıysa onu bitmiş göstermemeli. */
+    private static synchronized void previewEnded(int preview) {
+        if (preview == previews) setSoundState(0);
     }
 
     /** Telefondaki sesleri listeler; izin yoksa ister, verilmezse sistemin dosya seçicisini açar. */

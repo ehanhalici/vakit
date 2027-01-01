@@ -197,7 +197,7 @@ void show_notice(GLFWwindow* window, const char* title, const char* detail) {
         const ImU32 gold = IM_COL32(214, 181, 122, 255);
         list->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(19, 23, 31, 255));
         list->AddRect(ImVec2(0.5f, 0.5f), ImVec2(io.DisplaySize.x - 0.5f, io.DisplaySize.y - 0.5f), (gold & 0x00FFFFFF) | 110u << IM_COL32_A_SHIFT);
-        draw_lale(list, ImVec2(38, 21), 28, gold, true);
+        draw_lale(list, ImVec2(38, 21), 28, gold);
         list->AddText(large, 21, ImVec2(70, 15), IM_COL32(236, 234, 228, 255), title);
         list->AddText(small, 16, ImVec2(70, 43), IM_COL32(146, 153, 166, 255), detail);
         present(window);

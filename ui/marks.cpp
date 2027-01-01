@@ -49,7 +49,7 @@ Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float tools, 
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return marks[std::size_t(a)].at < marks[std::size_t(b)].at; });
 
-    // Düğmeler seçili laleyle tek kutu sayılır: sağında veya solunda.
+    // Düğmeler seçili işaretle tek kutu sayılır: sağında veya solunda.
     auto arrange = [&](int side) {
         std::vector<Box> boxes;
         for (int i : order) {
@@ -71,7 +71,7 @@ Marks place_marks(const std::vector<AlarmMark>& marks, int chosen, float tools, 
     };
     if (chosen < 0 || tools <= 0) return arrange(0);
     const Marks right = arrange(1), left = arrange(-1);
-    auto moved = [&](const Marks& placed) {  // lalelerin toplam kayması; seçilininki daha önemli
+    auto moved = [&](const Marks& placed) {  // işaretlerin toplam kayması; seçilininki daha önemli
         float sum = 0;
         for (std::size_t i = 0; i < marks.size(); ++i) sum += std::fabs(placed.centers[i] - marks[i].at) * (int(i) == chosen ? 3 : 1);
         return sum;

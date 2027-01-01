@@ -1,4 +1,4 @@
-// Alarm işaretleri: her genişlikte, her alarm bileşiminde laleler ve kaldırma düğmesi ne birbirine değer ne satırdan taşar.
+// Alarm işaretleri: her genişlikte, her alarm bileşiminde işaretler ve kaldırma düğmesi ne birbirine değer ne satırdan taşar.
 #include "../ui/marks.hpp"
 
 #include <cmath>
@@ -7,6 +7,9 @@
 
 namespace {
 
+// En geniş rakamlı yazı tipinde "4:05" yazan işaretin eni (ui/app.cpp mark_look): en küçük yazıyla, kapalı ve açık satırda, seçiliyken
+constexpr float kNarrowest = 25.2f, kClosedWidth = 36, kOpenWidth = 43, kChosenWidth = 46;
+
 void check_placed(const std::vector<AlarmMark>& marks, int chosen, float cross, float low, float high, const char* what) {
     const Marks placed = place_marks(marks, chosen, cross, low, high, kMarkGap);
     std::vector<std::pair<float, float>> boxes;
@@ -14,14 +17,14 @@ void check_placed(const std::vector<AlarmMark>& marks, int chosen, float cross, 
     if (chosen >= 0 && cross > 0) {
         boxes.push_back({placed.tools - cross / 2, placed.tools + cross / 2});
         const float away = std::fabs(placed.tools - placed.centers[std::size_t(chosen)]);
-        check(std::fabs(away - (cross / 2 + kMarkGap + marks[std::size_t(chosen)].width / 2)) < 0.02f, "%s: düğme lalenin yanında değil (%.1f)", what, away);
+        check(std::fabs(away - (cross / 2 + kMarkGap + marks[std::size_t(chosen)].width / 2)) < 0.02f, "%s: düğme işaretin yanında değil (%.1f)", what, away);
     }
     std::sort(boxes.begin(), boxes.end());
     for (std::size_t i = 0; i < boxes.size(); ++i) {
         check(boxes[i].first > low - 0.02f && boxes[i].second < high + 0.02f, "%s: taştı, genişlik %.0f", what, high - low);
         if (i > 0) check(boxes[i].first - boxes[i - 1].second > kMarkGap - 0.02f, "%s: %.2f dp arayla, genişlik %.0f", what, boxes[i].first - boxes[i - 1].second, high - low);
     }
-    // Yer varken hiçbir lale kaymaz.
+    // Yer varken hiçbir işaret kaymaz.
     bool free = true;
     for (std::size_t i = 0; i < marks.size(); ++i) {
         free &= marks[i].at - marks[i].width / 2 >= low && marks[i].at + marks[i].width / 2 <= high;
@@ -46,10 +49,10 @@ void test_open(float width, int limit) {
                     for (int start = -5; start <= (kerahat < 0 ? -5 : 90); start += 5) {
                         const float start_at = left + bar * std::max(0.0f, kerahat - std::max(0.0f, float(start)) / length);
                         for (int chosen = -1; chosen < (kerahat < 0 ? 2 : 3); ++chosen) {
-                            if ((chosen == 0 && enter < 0) || (chosen == 1 && exit < 0) || (chosen == 2 && start < 0)) continue;  // boş lale seçilmez
-                            std::vector<AlarmMark> marks = {{enter_at, kOpenMark}, {exit_at, kOpenMark}};
-                            if (kerahat >= 0) marks.push_back({start_at, kOpenMark});
-                            if (chosen >= 0) marks[std::size_t(chosen)].width = kChosenMark;
+                            if ((chosen == 0 && enter < 0) || (chosen == 1 && exit < 0) || (chosen == 2 && start < 0)) continue;  // boş işaret seçilmez
+                            std::vector<AlarmMark> marks = {{enter_at, kOpenWidth}, {exit_at, kOpenWidth}};
+                            if (kerahat >= 0) marks.push_back({start_at, kOpenWidth});
+                            if (chosen >= 0) marks[std::size_t(chosen)].width = kChosenWidth;
                             for (const float cross : {0.0f, kTools}) check_placed(marks, chosen, cross, -kMarkOverhang, width + kMarkOverhang, "açık satır");
                         }
                     }
@@ -59,16 +62,18 @@ void test_open(float width, int limit) {
     }
 }
 
-// Kapalı satır: en çok üç lale; dar hücrede ui/app.cpp show_marks gibi küçülürler ama "4:05" okunacak kadar kalırlar.
-void test_closed(float width, float mark, float overhang) {
+// Kapalı satır: en çok üç işaret. Dar hücrede ui/app.cpp show_marks yazıyı küçültür; en küçüğü üç süreyle de sığmalı.
+void test_closed(float width, float overhang) {
     for (int count = 1; count <= 3; ++count) {
-        const float beyond = std::min(overhang, mark / 2), wide = std::min(mark, (width + 2 * beyond - kMarkGap * float(count - 1)) / float(count));
-        check(wide >= kClosedMark, "%.0f dp hücrede %d lale: %.1f dp", width, count, wide);
-        for (int a = 0; a <= 20; ++a) for (int b = 0; b <= 20; ++b) for (int c = 0; c <= 20; ++c) {
-            const float step = width / 20;
-            std::vector<AlarmMark> marks = {{step * float(a), wide}, {step * float(b), wide}, {step * float(c), wide}};
-            marks.resize(std::size_t(count));
-            check_placed(marks, -1, 0, -beyond, width + beyond, "kapalı satır");
+        const float room = (width + 2 * overhang - kMarkGap * float(count - 1)) / float(count);
+        check(room >= kNarrowest, "%.0f dp hücrede %d işaret: %.1f dp", width, count, room);
+        for (const float wide : {kNarrowest, std::min(room, kClosedWidth)}) {
+            for (int a = 0; a <= 20; ++a) for (int b = 0; b <= 20; ++b) for (int c = 0; c <= 20; ++c) {
+                const float step = width / 20;
+                std::vector<AlarmMark> marks = {{step * float(a), wide}, {step * float(b), 1.4f * kClosedMark}, {step * float(c), wide}};
+                marks.resize(std::size_t(count));
+                check_placed(marks, -1, 0, -overhang, width + overhang, "kapalı satır");
+            }
         }
     }
 }
@@ -80,7 +85,7 @@ int main() {
     for (float width = 264; width < 420; width += 7) widths.push_back(width);
     for (float width = 420; width <= 2560; width *= 1.13f) widths.push_back(width);
     parallel_for(widths.size(), [&](std::size_t i) { test_open(widths[i], 60), test_open(widths[i], 300); });
-    for (const float width : {76.0f, 90.0f, 98.0f, 150.0f}) test_closed(width, kClosedMark, kCellOverhang);
-    for (const float width : {264.0f, 332.0f, 724.0f}) for (const float mark : {kClosedMark, 29.0f}) test_closed(width, mark, kMarkOverhang);
+    for (const float width : {76.0f, 90.0f, 98.0f, 150.0f}) test_closed(width, kCellOverhang);
+    for (const float width : {264.0f, 332.0f, 724.0f}) test_closed(width, kMarkOverhang);
     return report("test_marks");
 }
